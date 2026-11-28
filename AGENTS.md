@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Application structure
+- Keep each workspace section in a separate TanStack leaf route with route-owned metadata; the root owns the shared control-room shell.
+- Keep sample factory records and browser-safe export helpers in `src/lib/factory`, and session-only demo mutations in the shared FactoryProvider so navigation preserves demo edits.
+- Keep external camera processing disconnected until a real bridge is configured; never represent sample images or simulated tests as real camera connectivity.
+- Define industrial visual roles in `src/styles.css` and use semantic tokens throughout feature components.
+- Adapt real bridge integrations through the typed `FactoryService` boundary and detection event contract rather than mixing processing logic into dashboard views.
