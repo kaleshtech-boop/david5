@@ -95,7 +95,7 @@ export const saveNvr = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => nvrInput.parse(input))
   .handler(async ({ data, context }) => {
     await requireAdmin(context.supabase, context.userId);
-    const values: Database["public"]["Tables"]["nvrs"]["Update"] = {
+    const values: Database["public"]["Tables"]["nvrs"]["Insert"] = {
       name: data.name,
       kind: data.kind,
       base_url: data.baseUrl.replace(/\/$/, ""),

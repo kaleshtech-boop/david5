@@ -1,17 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { cameras, workedHours, filterRecords, csvContent, materialEvents } from "./data";
+import { workedHours, filterRecords, csvContent, localDate } from "./data";
 
-describe("Factory sample operations", () => {
-  it("includes the six factory zones from the brief", () => {
-    expect(cameras.map((c) => c.name)).toEqual([
-      "Main Gate",
-      "Kiln Area",
-      "Molding Yard",
-      "Loading Bay",
-      "Raw Material Zone",
-      "Dispatch Area",
-    ]);
-  });
+describe("FactoryGuard real-data utilities", () => {
   it("calculates active hours from check-in to last seen", () => {
     expect(workedHours("07:52", "14:32")).toBe("6h 40m");
   });
@@ -21,19 +11,14 @@ describe("Factory sample operations", () => {
   it("leaves absent attendance hours empty", () => {
     expect(workedHours("", "")).toBe("—");
   });
-  it("searches by camera name without case sensitivity", () => {
-    expect(filterRecords(cameras, "KILN", ["name"]).map((c) => c.id)).toEqual(["CAM-02"]);
+  it("searches saved camera names without case sensitivity", () => {
+    const fixtures = [{ id: "camera-1", name: "Main Gate" }, { id: "camera-2", name: "Kiln Area" }];
+    expect(filterRecords(fixtures, "KILN", ["name"]).map((camera) => camera.id)).toEqual(["camera-2"]);
   });
   it("escapes quotes and commas in exported reports", () => {
-    expect(csvContent(["Vendor"], [['Raja, "Logistics"']])).toBe(
-      '"Vendor"\r\n"Raja, ""Logistics"""',
-    );
+    expect(csvContent(["Vendor"], [['Raja, "Logistics"']])).toBe('"Vendor"\r\n"Raja, ""Logistics"""');
   });
-  it("separates day and night material counts", () => {
-    expect(
-      materialEvents
-        .filter((e) => e.date === "2026-11-27" && e.shift === "Night")
-        .reduce((sum, e) => sum + e.quantity, 0),
-    ).toBe(4200);
+  it("formats stored event dates in the facility timezone", () => {
+    expect(localDate("2026-11-28T00:30:00.000Z")).toBe("2026-11-28");
   });
 });
