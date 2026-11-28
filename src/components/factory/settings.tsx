@@ -297,7 +297,7 @@ export function Settings() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-5 text-xs">
           {[
             { label: "Application", value: "FactoryGuard AI v1.0.0" },
-            { label: "Facility", value: "Salem Brick Works · Unit 01" },
+            { label: "Facility", value: "David Associates · Architecture, Consultation and Construction" },
             { label: "Timezone", value: "Asia/Kolkata (IST)" },
             { label: "Data source", value: "Interactive sample data" },
           ].map((i) => (

@@ -65,9 +65,9 @@ export function FactoryShell({ children }: { children: ReactNode }) {
         </div>
         <div className="mx-4 mb-7 border border-border rounded-md px-3 py-3 flex items-center justify-between">
           <div>
-            <div className="text-xs font-medium">Salem Brick Works</div>
-            <div className="text-[10px] text-muted-foreground mt-1">
-              Manufacturing facility · Unit 01
+            <div className="text-xs font-medium leading-snug">David Associates</div>
+            <div className="text-[10px] text-muted-foreground mt-1 leading-snug">
+              Architecture, Consultation and Construction
             </div>
           </div>
           <span title="Current facility">
