@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { LiveWall } from "@/components/factory/live-wall";
 import { pageHead } from "@/lib/factory/data";
-export const Route = createFileRoute("/")({
+export const Route = createFileRoute("/_authenticated/")({
   head: () =>
     pageHead(
       "Live Camera Wall",

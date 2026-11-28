@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Settings } from "@/components/factory/settings";
 import { pageHead } from "@/lib/factory/data";
-export const Route = createFileRoute("/settings")({
+export const Route = createFileRoute("/_authenticated/settings")({
   head: () =>
     pageHead(
       "Storage & System Settings",

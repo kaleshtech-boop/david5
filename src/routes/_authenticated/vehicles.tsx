@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Vehicles } from "@/components/factory/vehicles";
 import { pageHead } from "@/lib/factory/data";
-export const Route = createFileRoute("/vehicles")({
+export const Route = createFileRoute("/_authenticated/vehicles")({
   head: () =>
     pageHead(
       "Vehicles & ANPR",

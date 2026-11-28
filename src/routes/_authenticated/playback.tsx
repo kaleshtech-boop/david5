@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { SearchPlayback } from "@/components/factory/search-playback";
 import { pageHead } from "@/lib/factory/data";
-export const Route = createFileRoute("/playback")({
+export const Route = createFileRoute("/_authenticated/playback")({
   validateSearch: (search: Record<string, unknown>): { q?: string } => ({
     q: typeof search["q"] === "string" ? search["q"] : "",
   }),

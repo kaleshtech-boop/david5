@@ -1,32 +1,17 @@
-import { useState } from "react";
-import {
-  Plus,
-  Camera as CameraIcon,
-  Users,
-  Truck,
-  Boxes,
-  Maximize2,
-  Grid2X2,
-  Grid3X3,
-  Square,
-  Settings2,
-  Play,
-  ScanLine,
-  CircleAlert,
-  Activity,
-  ArrowUpRight,
-  RefreshCw,
-  Download,
-} from "lucide-react";
+import { useCallback, useState } from "react";
+import { Plus, Camera as CameraIcon, Users, Truck, Boxes, Maximize2, Grid2X2, Grid3X3, Square, Pencil, Play, ScanLine, CircleAlert, Activity, ArrowUpRight, Download, Trash2, Sparkles, Upload } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { useFactory } from "./context";
-import { PageTitle, Metrics, Pill, Playback, SectionTitle, downloadSnapshot } from "./common";
-import { cameras as samples, events, type Camera } from "@/lib/factory/data";
+import { PageTitle, Metrics, Pill, Playback, SectionTitle, EmptyState } from "./common";
+import { CameraStream } from "./camera-stream";
+import { localDate, localTime, type Camera, type CameraStatus } from "@/lib/factory/data";
+import { analyzeCameraImage, deleteCamera, saveCamera, type AiAnalysis } from "@/lib/factory/factory.functions";
+
 export function LiveWall() {
-  const { cameras, setCameras } = useFactory();
+  const { cameras, nvrs, workers, events, materials, loading, error, refresh } = useFactory();
   const [layout, setLayout] = useState(2);
   const [zone, setZone] = useState("All zones");
   const [overlay, setOverlay] = useState(true);
@@ -34,500 +19,154 @@ export function LiveWall() {
   const [snapshot, setSnapshot] = useState(false);
   const [editor, setEditor] = useState(false);
   const [editing, setEditing] = useState<Camera | null>(null);
-  const [test, setTest] = useState("");
   const [focus, setFocus] = useState<string | null>(null);
-  const filtered = cameras.filter(
-    (c) => (zone === "All zones" || c.zone === zone) && (!focus || c.id === focus),
-  );
-  const online = cameras.filter((c) => c.status !== "Offline").length;
-  const openEditor = (c: Camera | null) => {
-    setEditing(c);
-    setTest("");
-    setEditor(true);
-  };
-  return (
-    <>
-      <PageTitle
-        title="Live camera wall"
-        description="A real-time view of your facility. Every zone, under control."
-      >
-        <Pill>Live monitoring</Pill>
-        <Button onClick={() => openEditor(null)}>
-          <Plus />
-          Add camera
-        </Button>
-      </PageTitle>
-      <Metrics
-        items={[
-          {
-            label: "Connected cameras",
-            value: `0${online}`,
-            note: `${cameras.length} total · ${cameras.length - online} offline`,
-            icon: "camera",
-          },
-          {
-            label: "People on site",
-            value: "42",
-            note: "38 identified · 4 unidentified",
-            icon: "people",
-            tone: "info",
-          },
-          {
-            label: "Vehicles today",
-            value: "18",
-            note: "2 currently on site",
-            icon: "vehicle",
-            tone: "info",
-          },
-          {
-            label: "Bricks moved today",
-            value: "24,680",
-            note: "+12.4% from yesterday",
-            icon: "material",
-            tone: "warning",
-          },
-        ]}
-      />
-      <div className="workspace">
-        <section>
-          <div className="toolbar flex items-center justify-between mb-4 gap-3">
-            <div className="flex items-center gap-3">
-              <h2 className="section-heading">
-                Camera feeds
-                <span className="text-[10px] font-normal text-muted-foreground bg-muted rounded px-1.5 py-0.5">
-                  {filtered.length}
-                </span>
-              </h2>
-              <select
-                className="field w-36 text-xs h-8"
-                aria-label="Filter camera zone"
-                value={zone}
-                onChange={(e) => {
-                  setZone(e.target.value);
-                  setFocus(null);
-                }}
-              >
-                {["All zones", ...new Set(cameras.map((c) => c.zone))].map((z) => (
-                  <option key={z}>{z}</option>
-                ))}
-              </select>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant={overlay ? "secondary" : "ghost"}
-                onClick={() => setOverlay(!overlay)}
-                className="text-[10px]"
-              >
-                <ScanLine />
-                AI overlays{" "}
-                <span className={overlay ? "text-primary" : "text-muted-foreground"}>
-                  {overlay ? "On" : "Off"}
-                </span>
-              </Button>
-              <div className="flex border border-border rounded p-0.5">
-                {[
-                  { n: 1, icon: Square },
-                  { n: 2, icon: Grid2X2 },
-                  { n: 3, icon: Grid3X3 },
-                ].map((item) => (
-                  <Button
-                    key={item.n}
-                    variant={layout === item.n ? "secondary" : "ghost"}
-                    size="icon"
-                    className="size-7"
-                    title={`${item.n} × ${item.n} grid`}
-                    aria-label={`${item.n} × ${item.n} grid`}
-                    onClick={() => {
-                      setLayout(item.n);
-                      setFocus(null);
-                    }}
-                  >
-                    <item.icon size={13} />
-                  </Button>
-                ))}
-              </div>
-            </div>
+  const [saving, setSaving] = useState(false);
+  const [streamStates, setStreamStates] = useState<Record<string, CameraStatus>>({});
+  const [aiCamera, setAiCamera] = useState<Camera | null>(null);
+  const [aiImage, setAiImage] = useState("");
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysis, setAnalysis] = useState<AiAnalysis | null>(null);
+  const updateStreamStatus = useCallback((id: string, status: CameraStatus) => {
+    setStreamStates((current) => current[id] === status ? current : { ...current, [id]: status });
+  }, []);
+  const filtered = cameras.filter((camera) => (zone === "All zones" || camera.zone === zone) && (!focus || camera.id === focus));
+  const today = localDate(new Date().toISOString());
+  const todayEvents = events.filter((event) => localDate(event.occurredAt) === today);
+  const todayMaterials = materials.filter((event) => event.date === today);
+  const bricks = todayMaterials.filter((event) => event.material.toLowerCase() === "bricks").reduce((sum, event) => sum + event.quantity, 0);
+  const online = cameras.filter((camera) => streamStates[camera.id] && streamStates[camera.id] !== "Offline").length;
+  const openEditor = (camera: Camera | null) => { setEditing(camera); setEditor(true); };
+  const openAnalysis = (camera: Camera) => { setAiCamera(camera); setAiImage(""); setAnalysis(null); };
+
+  async function submitCamera(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      await saveCamera({ data: {
+        ...(editing ? { id: editing.id } : {}),
+        code: String(form.get("code")).trim(),
+        name: String(form.get("name")).trim(),
+        zone: String(form.get("zone")).trim(),
+        nvrId: String(form.get("nvrId")) === "none" ? null : String(form.get("nvrId")),
+        streamUrl: String(form.get("streamUrl")).trim(),
+        snapshotUrl: String(form.get("snapshotUrl")).trim(),
+        aiEnabled: form.get("aiEnabled") === "on",
+      } });
+      await refresh();
+      setEditor(false);
+      toast.success(editing ? "Camera name and settings saved" : "Camera added to the live wall");
+    } catch (caught) { toast.error(caught instanceof Error ? caught.message : "Camera could not be saved"); }
+    finally { setSaving(false); }
+  }
+  async function runAnalysis() {
+    if (!aiCamera) return;
+    setAnalyzing(true);
+    try {
+      const result = await analyzeCameraImage({ data: { cameraId: aiCamera.id, ...(aiImage ? { image: aiImage } : {}) } });
+      setAnalysis(result);
+      await refresh();
+      toast.success("Real AI analysis saved to detection events");
+    } catch (caught) { toast.error(caught instanceof Error ? caught.message : "AI analysis failed"); }
+    finally { setAnalyzing(false); }
+  }
+  if (loading) return <div className="py-32 text-center text-sm text-muted-foreground">Loading your secure factory workspace…</div>;
+  if (error) return <EmptyState text={error} />;
+  return <>
+    <PageTitle title="Live camera wall" description="Real NVR streams, saved cameras, and on-demand Lovable AI detection.">
+      <Pill tone="info">Live backend</Pill><Button onClick={() => openEditor(null)}><Plus />Add camera</Button>
+    </PageTitle>
+    <Metrics items={[
+      { label: "Connected cameras", value: String(online), note: `${cameras.length} configured · ${nvrs.filter((nvr) => nvr.status === "Online").length} NVRs online`, icon: "camera" },
+      { label: "Workers detected today", value: String(workers.filter((worker) => worker.checkIn).length), note: `${todayEvents.filter((event) => event.type === "person").length} person detection records`, icon: "people", tone: "info" },
+      { label: "Vehicle events today", value: String(todayEvents.filter((event) => event.type === "vehicle").length), note: `${events.filter((event) => event.type === "vehicle").length} stored captures`, icon: "vehicle", tone: "info" },
+      { label: "Bricks recorded today", value: bricks.toLocaleString(), note: `${todayMaterials.length} material movements`, icon: "material", tone: "warning" },
+    ]} />
+    <div className="workspace">
+      <section>
+        <div className="toolbar flex items-center justify-between mb-4 gap-3">
+          <div className="flex items-center gap-3"><h2 className="section-heading">Camera feeds <span className="text-[10px] font-normal text-muted-foreground bg-muted rounded px-1.5 py-0.5">{filtered.length}</span></h2>
+            <select className="field w-36 text-xs h-8" aria-label="Filter camera zone" value={zone} onChange={(event) => { setZone(event.target.value); setFocus(null); }}>{["All zones", ...new Set(cameras.map((camera) => camera.zone))].map((item) => <option key={item}>{item}</option>)}</select>
           </div>
-          {focus && (
-            <Button variant="link" className="mb-3 p-0 h-auto" onClick={() => setFocus(null)}>
-              ← Back to all cameras
-            </Button>
-          )}
-          <div className={`camera-grid layout-${focus ? 1 : layout}`}>
-            {filtered
-              .slice(
-                0,
-                focus
-                  ? 1
-                  : layout === 1
-                    ? 1
-                    : layout === 2
-                      ? Math.max(6, cameras.length)
-                      : Math.max(9, cameras.length),
-              )
-              .map((camera, index) => (
-                <article className="camera-tile" key={camera.id}>
-                  <div
-                    className={`camera-picture ${camera.status === "Offline" ? "offline-picture" : ""}`}
-                  >
-                    <img src={camera.image} alt={`${camera.name} factory camera sample view`} />
-                    <div className="camera-overlay-top">
-                      <span className="camera-tag font-mono">
-                        <span
-                          className={`status-dot ${camera.status === "Offline" ? "offline" : ""}`}
-                        />
-                        {camera.id} <span className="opacity-60">·</span>{" "}
-                        {camera.status === "Offline" ? "OFFLINE" : "LIVE"}
-                      </span>
-                      <span className="camera-tag font-mono text-[8px]">28-11-2026 14:32:08</span>
-                    </div>
-                    {camera.status === "Offline" ? (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
-                        <CameraIcon size={28} className="text-muted-foreground" />
-                        <span className="text-xs">Camera offline</span>
-                        <span className="text-[10px] text-muted-foreground">
-                          Last seen at 14:21:03
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          className="h-6 text-[9px]"
-                          onClick={() =>
-                            toast.warning(
-                              "Demo camera is offline. Connect the edge bridge to retry the stream.",
-                            )
-                          }
-                        >
-                          <RefreshCw size={10} />
-                          Reconnect
-                        </Button>
-                      </div>
-                    ) : (
-                      <>
-                        {overlay && camera.status === "AI Active" && (
-                          <>
-                            <div
-                              className={`detection-box ${index === 0 || index === 3 ? "truck" : ""}`}
-                            />
-                            <div className="camera-overlay-bottom">
-                              <span className="camera-tag green">
-                                <Users size={10} />
-                                {camera.people} people
-                              </span>
-                              {camera.plate && (
-                                <span className="camera-tag amber">
-                                  <Truck size={10} />
-                                  {camera.plate}
-                                </span>
-                              )}
-                              {camera.count > 0 && (
-                                <span className="camera-tag amber">
-                                  <Boxes size={10} />
-                                  {camera.count.toLocaleString()} bricks
-                                </span>
-                              )}
-                            </div>
-                          </>
-                        )}
-                      </>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="absolute right-2 bottom-2 size-6 bg-overlay text-foreground"
-                      title={`Focus ${camera.name}`}
-                      aria-label={`Focus ${camera.name}`}
-                      onClick={() => setFocus(camera.id)}
-                    >
-                      <Maximize2 size={12} />
-                    </Button>
-                  </div>
-                  <div className="camera-footer">
-                    <div>
-                      <h3>{camera.name}</h3>
-                      <p>
-                        {camera.zone} <span className="mx-1">·</span>{" "}
-                        <span className="font-mono">{camera.ip}</span>
-                      </p>
-                    </div>
-                    <div className="flex gap-0.5 items-center">
-                      {camera.status === "AI Active" && (
-                        <span className="text-primary text-[8px] mr-1 hide-mobile">✦ AI</span>
-                      )}
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="size-6 text-muted-foreground"
-                        title={`Snapshot ${camera.name}`}
-                        aria-label={`Snapshot ${camera.name}`}
-                        onClick={() => {
-                          setSnapshot(true);
-                          setPlayback(camera);
-                        }}
-                      >
-                        <CameraIcon size={12} />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="size-6 text-muted-foreground"
-                        title={`Playback ${camera.name}`}
-                        aria-label={`Playback ${camera.name}`}
-                        onClick={() => {
-                          setSnapshot(false);
-                          setPlayback(camera);
-                        }}
-                      >
-                        <Play size={12} />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="size-6 text-muted-foreground"
-                        title={`Edit ${camera.name}`}
-                        aria-label={`Edit ${camera.name}`}
-                        onClick={() => openEditor(camera)}
-                      >
-                        <Settings2 size={12} />
-                      </Button>
-                    </div>
-                  </div>
-                </article>
-              ))}
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant={overlay ? "secondary" : "ghost"} onClick={() => setOverlay(!overlay)} className="text-[10px]"><ScanLine />Detection labels <span className={overlay ? "text-primary" : "text-muted-foreground"}>{overlay ? "On" : "Off"}</span></Button>
+            <div className="flex border border-border rounded p-0.5">{[{ n: 1, icon: Square }, { n: 2, icon: Grid2X2 }, { n: 3, icon: Grid3X3 }].map((item) => <Button key={item.n} variant={layout === item.n ? "secondary" : "ghost"} size="icon" className="size-7" title={`${item.n} × ${item.n} grid`} aria-label={`${item.n} × ${item.n} grid`} onClick={() => { setLayout(item.n); setFocus(null); }}><item.icon size={13} /></Button>)}</div>
           </div>
-          <div className="summary-strip">
-            <div>
-              <div className="subtle-label">Today's attendance</div>
-              <div className="mt-1 text-sm font-medium">
-                38{" "}
-                <span className="text-[10px] text-muted-foreground font-normal">/ 45 workers</span>
-                <span className="float-right text-primary text-[10px]">84.4%</span>
+        </div>
+        {focus && <Button variant="link" className="mb-3 p-0 h-auto" onClick={() => setFocus(null)}>← Back to all cameras</Button>}
+        <div className={`camera-grid layout-${focus ? 1 : layout}`}>
+          {filtered.map((camera) => {
+            const cameraEvents = events.filter((event) => event.cameraId === camera.id);
+            const latestPerson = cameraEvents.find((event) => event.type === "person");
+            const latestVehicle = cameraEvents.find((event) => event.type === "vehicle");
+            const status = streamStates[camera.id];
+            return <article className="camera-tile" key={camera.id}>
+              <div className="camera-picture">
+                <CameraStream camera={camera} onStatus={(value) => updateStreamStatus(camera.id, value)} />
+                <div className="camera-overlay-top"><span className="camera-tag font-mono"><span className={`status-dot ${status === "Offline" ? "offline" : ""}`} />{camera.code} · {status ? status.toUpperCase() : "CONNECTING"}</span><span className="camera-tag font-mono text-[8px]">LIVE SOURCE</span></div>
+                {overlay && <div className="camera-overlay-bottom">
+                  {latestPerson && <span className="camera-tag green"><Users size={10} />{String(latestPerson.payload["people_count"] ?? latestPerson.title)}</span>}
+                  {latestVehicle && <span className="camera-tag amber"><Truck size={10} />{String(latestVehicle.payload["plate"] ?? latestVehicle.title)}</span>}
+                </div>}
+                <Button variant="ghost" size="icon" className="absolute right-2 bottom-2 size-6 bg-overlay text-foreground" title={`Focus ${camera.name}`} aria-label={`Focus ${camera.name}`} onClick={() => setFocus(camera.id)}><Maximize2 size={12} /></Button>
               </div>
-            </div>
-            <div>
-              <div className="subtle-label">Material activity</div>
-              <div className="mt-1 text-sm font-medium">
-                12 batches{" "}
-                <span className="text-[10px] text-muted-foreground font-normal">completed</span>
+              <div className="camera-footer"><div><h3>{camera.name}</h3><p>{camera.zone}<span className="mx-1">·</span><span className="font-mono">{nvrs.find((nvr) => nvr.id === camera.nvrId)?.name ?? "No NVR assigned"}</span></p></div>
+                <div className="flex gap-0.5 items-center">
+                  {camera.aiEnabled && <Button size="icon" variant="ghost" className="size-6 text-primary" title={`Run real AI on ${camera.name}`} aria-label={`Run real AI on ${camera.name}`} onClick={() => openAnalysis(camera)}><Sparkles size={12} /></Button>}
+                  <Button size="icon" variant="ghost" className="size-6 text-muted-foreground" title={`Snapshot ${camera.name}`} aria-label={`Snapshot ${camera.name}`} onClick={() => { setSnapshot(true); setPlayback(camera); }}><CameraIcon size={12} /></Button>
+                  <Button size="icon" variant="ghost" className="size-6 text-muted-foreground" title={`Live view ${camera.name}`} aria-label={`Live view ${camera.name}`} onClick={() => { setSnapshot(false); setPlayback(camera); }}><Play size={12} /></Button>
+                  <Button size="icon" variant="ghost" className="size-6 text-muted-foreground" title={`Rename ${camera.name}`} aria-label={`Rename ${camera.name}`} onClick={() => openEditor(camera)}><Pencil size={12} /></Button>
+                </div>
               </div>
-            </div>
-            <div>
-              <div className="subtle-label">Active alerts</div>
-              <div className="mt-1 text-sm font-medium text-warning">
-                2{" "}
-                <span className="text-[10px] text-muted-foreground font-normal">
-                  require attention
-                </span>
-              </div>
-            </div>
-          </div>
+            </article>;
+          })}
+        </div>
+        {!filtered.length && <EmptyState text="No cameras configured. Add your first real NVR camera to begin." />}
+        <div className="summary-strip">
+          <div><div className="subtle-label">Today's detections</div><div className="mt-1 text-sm font-medium">{todayEvents.length} <span className="text-[10px] text-muted-foreground font-normal">stored events</span></div></div>
+          <div><div className="subtle-label">Material activity</div><div className="mt-1 text-sm font-medium">{todayMaterials.length} <span className="text-[10px] text-muted-foreground font-normal">recorded movements</span></div></div>
+          <div><div className="subtle-label">AI alerts</div><div className="mt-1 text-sm font-medium text-warning">{todayEvents.filter((event) => Array.isArray(event.payload["alerts"]) && event.payload["alerts"].length > 0).length} <span className="text-[10px] text-muted-foreground font-normal">require review</span></div></div>
+        </div>
+      </section>
+      <aside className="events-column">
+        <section><SectionTitle action={<span className="pill"><span className="status-dot" />STORED</span>}>Recent activity</SectionTitle>
+          <div className="flex gap-4 text-[10px] text-muted-foreground border-b border-border pb-3"><span className="text-primary">Real detection events</span><span>{today}</span></div>
+          {events.slice(0, 12).map((event) => {
+            const Icon = event.type === "vehicle" ? Truck : event.type === "material" ? Boxes : event.type === "person" ? Users : CircleAlert;
+            return <div className="event-item" key={event.id}><div className={`event-icon ${event.type === "system" ? "warning" : "info"}`}><Icon size={14} /></div><div className="flex-1"><div className="event-title">{event.title}</div><div className="text-[10px] text-muted-foreground leading-relaxed">{event.details}</div><div className="text-[9px] font-mono text-muted-foreground mt-1.5">{localTime(event.occurredAt)} · {cameras.find((camera) => camera.id === event.cameraId)?.name ?? "System"}</div></div></div>;
+          })}
+          {!events.length && <p className="text-xs text-muted-foreground py-6">No AI or NVR events recorded yet.</p>}
+          <Button asChild variant="ghost" className="w-full text-[11px] text-muted-foreground mt-2"><Link to="/playback" search={{ q: "" }}>Search all activity<ArrowUpRight size={12} /></Link></Button>
         </section>
-        <aside className="events-column">
-          <section>
-            <SectionTitle
-              action={
-                <span className="pill">
-                  <span className="status-dot" />
-                  LIVE
-                </span>
-              }
-            >
-              Recent activity
-            </SectionTitle>
-            <div className="flex gap-4 text-[10px] text-muted-foreground border-b border-border pb-3">
-              <span className="text-primary">All events</span>
-              <span>Today, 28 Nov</span>
-            </div>
-            {events.map((event) => {
-              const Icon =
-                event.kind === "vehicle"
-                  ? Truck
-                  : event.kind === "alert"
-                    ? CircleAlert
-                    : event.kind === "material"
-                      ? Boxes
-                      : event.kind === "person"
-                        ? Users
-                        : CameraIcon;
-              return (
-                <div className="event-item" key={event.title}>
-                  <div className={`event-icon ${event.tone}`}>
-                    <Icon size={14} />
-                  </div>
-                  <div className="flex-1">
-                    <div
-                      className={`event-title ${event.tone === "warning" ? "text-warning" : ""}`}
-                    >
-                      {event.title}
-                    </div>
-                    <div className="text-[10px] text-muted-foreground leading-relaxed">
-                      {event.detail}
-                    </div>
-                    <div className="text-[9px] font-mono text-muted-foreground mt-1.5">
-                      {event.time} <span className="font-sans">· Just now</span>
-                    </div>
-                    {event.kind === "alert" && (
-                      <Button
-                        variant="link"
-                        size="sm"
-                        className="p-0 h-5 text-[10px] text-warning mt-1"
-                        asChild
-                      >
-                        <Link to="/vehicles">
-                          Review vehicle
-                          <ArrowUpRight size={10} />
-                        </Link>
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-            <Button
-              asChild
-              variant="ghost"
-              className="w-full text-[11px] text-muted-foreground mt-2"
-            >
-              <Link to="/playback" search={{ q: "" }}>
-                View all activity
-                <ArrowUpRight size={12} />
-              </Link>
-            </Button>
-          </section>
-          <section className="health-panel">
-            <SectionTitle>
-              <Activity size={14} className="text-primary" />
-              System health
-            </SectionTitle>
-            <div className="space-y-4">
-              <div className="flex justify-between text-[11px]">
-                <span className="text-muted-foreground">Recording status</span>
-                <span className="text-primary flex gap-1.5 items-center">
-                  <span className="status-dot" />5 cameras recording
-                </span>
-              </div>
-              <div className="flex justify-between text-[11px]">
-                <span className="text-muted-foreground">AI processing</span>
-                <span className="text-primary">Healthy</span>
-              </div>
-              <div>
-                <div className="flex justify-between text-[11px] mb-2">
-                  <span className="text-muted-foreground">Storage usage</span>
-                  <span>
-                    1.36 <span className="text-muted-foreground">/ 2 TB</span>
-                  </span>
-                </div>
-                <div className="usage-track">
-                  <div className="usage-fill warning" />
-                </div>
-                <p className="text-[9px] text-muted-foreground mt-2">
-                  68% used · ~12 days remaining
-                </p>
-              </div>
-              <div className="flex justify-between text-[11px]">
-                <span className="text-muted-foreground">Retention policy</span>
-                <span>30 days</span>
-              </div>
-              <div className="flex justify-between text-[11px]">
-                <span className="text-muted-foreground">NVR connection</span>
-                <Pill>Connected</Pill>
-              </div>
-            </div>
-            <Button variant="outline" size="sm" className="w-full mt-5 text-[10px]" asChild>
-              <Link to="/settings">
-                <Settings2 size={12} />
-                Manage system
-              </Link>
-            </Button>
-          </section>
-        </aside>
-      </div>
-      <Playback camera={playback} onClose={() => setPlayback(null)} snapshot={snapshot} />
-      <Dialog open={editor} onOpenChange={setEditor}>
-        <DialogContent>
-          <DialogTitle>{editing ? "Edit camera" : "Add camera"}</DialogTitle>
-          <DialogDescription>Camera configuration · Demo workspace</DialogDescription>
-          <form
-            key={editing?.id ?? "new"}
-            className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const data = new FormData(e.currentTarget);
-              const source = samples[0];
-              if (!source) return;
-              const next: Camera = {
-                ...(editing ?? source),
-                id: editing?.id ?? `CAM-${String(cameras.length + 1).padStart(2, "0")}`,
-                name: String(data.get("name")),
-                zone: String(data.get("zone")),
-                ip: String(data.get("ip")),
-                status: String(data.get("status")) as Camera["status"],
-              };
-              setCameras((list) =>
-                editing ? list.map((c) => (c.id === editing.id ? next : c)) : [...list, next],
-              );
-              setEditor(false);
-              toast.success(
-                editing ? "Camera updated for this demo session" : "Camera added to demo wall",
-              );
-            }}
-          >
-            <label className="block">
-              <span className="field-label">Camera name</span>
-              <input
-                className="field"
-                name="name"
-                required
-                defaultValue={editing?.name ?? ""}
-                placeholder="e.g. Packing Area"
-              />
-            </label>
-            <label className="block">
-              <span className="field-label">Zone</span>
-              <input
-                className="field"
-                name="zone"
-                required
-                defaultValue={editing?.zone ?? ""}
-                placeholder="e.g. Production Zone"
-              />
-            </label>
-            <label className="block">
-              <span className="field-label">Static IP / stream URL</span>
-              <input
-                className="field"
-                name="ip"
-                required
-                defaultValue={editing?.ip ?? ""}
-                placeholder="192.168.1.107 or https://..."
-              />
-            </label>
-            <label className="block">
-              <span className="field-label">Status</span>
-              <select className="field" name="status" defaultValue={editing?.status ?? "Online"}>
-                <option>Online</option>
-                <option>AI Active</option>
-                <option>Offline</option>
-              </select>
-            </label>
-            <div className="flex justify-between gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() =>
-                  setTest("Demo validation complete. Live connectivity requires an edge bridge.")
-                }
-              >
-                <Activity />
-                Test connection
-              </Button>
-              <Button type="submit">{editing ? "Save changes" : "Add camera"}</Button>
-            </div>
-            {test && <p className="text-xs text-warning">{test}</p>}
-          </form>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
+        <section className="health-panel"><SectionTitle><Activity size={14} className="text-primary" />System health</SectionTitle>
+          <div className="space-y-4 text-[11px]">
+            <div className="flex justify-between"><span className="text-muted-foreground">Backend</span><span className="text-primary flex gap-1.5 items-center"><span className="status-dot" />Connected</span></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">AI processing</span><span className="text-primary">Lovable AI ready</span></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">NVR connections</span><span>{nvrs.filter((nvr) => nvr.status === "Online").length} / {nvrs.length} online</span></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">Retention policy</span><span>Server configured</span></div>
+          </div><Button variant="outline" size="sm" className="w-full mt-5 text-[10px]" asChild><Link to="/settings"><Activity size={12} />Manage NVR & AI</Link></Button>
+        </section>
+      </aside>
+    </div>
+    <Playback camera={playback} onClose={() => setPlayback(null)} snapshot={snapshot} />
+    <Dialog open={editor} onOpenChange={setEditor}><DialogContent className="max-h-[92vh] overflow-auto"><DialogTitle>{editing ? `Rename / configure ${editing.name}` : "Add real camera"}</DialogTitle><DialogDescription>Saved permanently in your authenticated backend</DialogDescription>
+      <form key={editing?.id ?? "new"} className="space-y-4" onSubmit={submitCamera}>
+        <div className="grid grid-cols-2 gap-4"><label><span className="field-label">Camera ID</span><input className="field font-mono" name="code" required defaultValue={editing?.code ?? `CAM-${String(cameras.length + 1).padStart(2, "0")}`} readOnly={Boolean(editing)} /></label><label><span className="field-label">Camera name</span><input className="field" name="name" required defaultValue={editing?.name ?? ""} placeholder="e.g. Packing Area" /></label></div>
+        <label className="block"><span className="field-label">Zone</span><input className="field" name="zone" required defaultValue={editing?.zone ?? ""} placeholder="e.g. Production Zone" /></label>
+        <label className="block"><span className="field-label">NVR / recorder</span><select className="field" name="nvrId" defaultValue={editing?.nvrId ?? "none"}><option value="none">No NVR assigned</option>{nvrs.map((nvr) => <option value={nvr.id} key={nvr.id}>{nvr.name} · {nvr.kind}</option>)}</select></label>
+        <label className="block"><span className="field-label">HTTPS HLS stream URL (.m3u8)</span><input className="field font-mono text-xs" type="url" name="streamUrl" defaultValue={editing?.streamUrl ?? ""} placeholder="https://nvr.example.com/live/camera1.m3u8" /></label>
+        <label className="block"><span className="field-label">Snapshot image URL</span><input className="field font-mono text-xs" type="url" name="snapshotUrl" defaultValue={editing?.snapshotUrl ?? ""} placeholder="https://nvr.example.com/camera1.jpg" /></label>
+        <label className="flex items-center gap-3 text-xs"><input type="checkbox" name="aiEnabled" className="accent-primary" defaultChecked={editing?.aiEnabled ?? true} />Enable real Lovable AI analysis</label>
+        <p className="text-[10px] text-muted-foreground leading-5">RTSP cannot play directly in a browser. Use Frigate, go2rtc, MediaMTX, or your NVR bridge to provide HTTPS HLS and snapshot URLs. Local addresses also need secure remote access.</p>
+        <div className="flex justify-between gap-2"><Button type="button" variant="outline" onClick={() => { setEditor(false); if (editing) openAnalysis(editing); }}><Sparkles />Test AI</Button><Button type="submit" disabled={saving}>{saving ? "Saving…" : editing ? "Save name & settings" : "Add camera"}</Button></div>
+      </form>
+      {editing && <Button variant="ghost" className="text-destructive w-full" onClick={async () => { if (!window.confirm(`Delete ${editing.name}?`)) return; await deleteCamera({ data: { id: editing.id } }); await refresh(); setEditor(false); toast.success("Camera deleted"); }}><Trash2 />Delete camera</Button>}
+    </DialogContent></Dialog>
+    <Dialog open={Boolean(aiCamera)} onOpenChange={(open) => { if (!open) setAiCamera(null); }}><DialogContent><DialogTitle>Real AI analysis · {aiCamera?.name}</DialogTitle><DialogDescription>Lovable AI analyzes only the image you provide or the configured camera snapshot.</DialogDescription>
+      <label className="flex items-center justify-center flex-col gap-2 border border-dashed border-border rounded-md h-28 cursor-pointer overflow-hidden">{aiImage ? <img src={aiImage} className="h-full object-contain" alt="AI analysis upload" /> : <><Upload size={22} className="text-primary" /><span className="text-xs text-muted-foreground">Optional: upload a current camera image</span></>}<input aria-label="AI camera image" type="file" accept="image/*" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 8000000) { toast.error("Image must be smaller than 8 MB"); return; } const reader = new FileReader(); reader.onload = () => { if (typeof reader.result === "string") setAiImage(reader.result); }; reader.readAsDataURL(file); }} /></label>
+      {analysis && <div className="bg-surface border border-border rounded p-4 text-xs space-y-2"><p>{analysis.summary}</p><p className="text-primary">{analysis.people_count} people · {analysis.vehicles.length} vehicles · {analysis.materials.length} material groups</p>{analysis.alerts.map((alert) => <p className="text-warning" key={alert}>{alert}</p>)}</div>}
+      <Button onClick={runAnalysis} disabled={analyzing || (!aiImage && !aiCamera?.snapshotUrl)}><Sparkles />{analyzing ? "Analyzing real image…" : "Analyze with Lovable AI"}</Button>
+      {!aiImage && !aiCamera?.snapshotUrl && <p className="text-[10px] text-warning">Upload an image or configure a snapshot URL first.</p>}
+    </DialogContent></Dialog>
+  </>;
 }

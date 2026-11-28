@@ -1,11 +1,11 @@
-# FactoryGuard AI
-- [x] Dark dashboard and six camera sample assets
-- [x] Camera management, layouts, snapshots, and playback preview
-- [x] People enrollment, attendance, and cross-camera search
-- [x] Vehicle registration and activity logs
-- [x] Material reports and CSV exports
-- [x] Storage and bridge configuration
-- [x] Verify navigation and core sample workflows
+# FactoryGuard AI real-mode rollout
+- [ ] Replace demo session state with authenticated Lovable Cloud persistence
+- [ ] Add admin username/password login and protected workspaces
+- [ ] Add Hikvision, HiFocus, CP Plus and bridge-based NVR connections, real camera streams, and persistent camera rename
+- [ ] Add real Lovable AI snapshot detection and saved detection events
+- [ ] Remove simulated metrics, alerts, playback, and sample records
+- [ ] Add Kvid NextGen Tech attribution link
+- [ ] Verify sign-in, CRUD, AI failure states, navigation, and production build
 
-## Integration boundaries
-Live RTSP/AI processing, Google Drive backup, and NAS recording require external services and are not connected. Playback is a sample-event simulation, and demo mutations are session-only.
+## Connection boundary
+RTSP requires an NVR or Frigate/go2rtc bridge that exposes browser-safe HLS and reachable snapshots. No camera or NVR is claimed connected until its real connection test succeeds.
