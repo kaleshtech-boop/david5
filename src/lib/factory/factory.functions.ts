@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { deviceBaseUrl, deviceFetch, discoverChannelCount, imageAsDataUrl, snapshotPath } from "./device.server";
+import { deviceBaseUrl, deviceFetch, discoverChannelCount, imageAsDataUrl, onvifSnapshotUrl, snapshotPath } from "./device.server";
 
 type Client = SupabaseClient<Database>;
 async function requireAdmin(supabase: Client, userId: string) {
@@ -45,8 +45,14 @@ async function loadCameraSnapshot(supabase: Client, cameraId: string) {
     if (nvr && path) return imageAsDataUrl(await deviceFetch(`${deviceBaseUrl(nvr.base_url)}${path}`, nvr.username, nvr.password, 10000));
   }
   if (camera.ip_address) {
+    const base = deviceBaseUrl(camera.ip_address);
     const path = snapshotPath(camera.brand, 1);
-    if (path) return imageAsDataUrl(await deviceFetch(`${deviceBaseUrl(camera.ip_address)}${path}`, camera.username, camera.password, 10000));
+    if (path) {
+      const response = await deviceFetch(`${base}${path}`, camera.username, camera.password, 10000);
+      if (response.status !== 404 && response.status !== 400) return imageAsDataUrl(response);
+    }
+    // Brand address missing on this model: fall back to the standard ONVIF picture address.
+    return imageAsDataUrl(await deviceFetch(await onvifSnapshotUrl(base, camera.username, camera.password), camera.username, camera.password, 10000));
   }
   if (camera.snapshot_url) return imageAsDataUrl(await fetch(camera.snapshot_url, { signal: AbortSignal.timeout(10000) }));
   throw new Error("Add the camera IP and login, an NVR channel, or a snapshot URL");

@@ -106,3 +106,55 @@ export async function imageAsDataUrl(response: Response) {
   for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
   return `data:${type.split(";")[0]};base64,${btoa(binary)}`;
 }
+
+async function sha1Base64(bytes: Uint8Array<ArrayBuffer>) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-1", bytes));
+  return btoa(String.fromCharCode(...digest));
+}
+
+/** ONVIF WS-Security UsernameToken (PasswordDigest = Base64(SHA1(nonce + created + password))). */
+export async function onvifSecurityHeader(user: string, pass: string, nonce: Uint8Array<ArrayBuffer>, created: string) {
+  const tail = new TextEncoder().encode(created + pass);
+  const joined = new Uint8Array(nonce.length + tail.length);
+  joined.set(nonce);
+  joined.set(tail, nonce.length);
+  const digest = await sha1Base64(joined);
+  const nonceText = btoa(String.fromCharCode(...nonce));
+  return `<s:Header><Security s:mustUnderstand="1" xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"><UsernameToken><Username>${user}</Username><Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">${digest}</Password><Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">${nonceText}</Nonce><Created xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">${created}</Created></UsernameToken></Security></s:Header>`;
+}
+
+async function onvifCall(url: string, user: string, pass: string, body: string) {
+  const header = await onvifSecurityHeader(user, pass, crypto.getRandomValues(new Uint8Array(16)), new Date().toISOString());
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/soap+xml; charset=utf-8" },
+    body: `<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">${header}<s:Body>${body}</s:Body></s:Envelope>`,
+    signal: AbortSignal.timeout(8000),
+  });
+  const text = await response.text();
+  if (/NotAuthorized|not authorized/i.test(text)) throw new Error("Camera login failed. Check the username and password.");
+  return text;
+}
+
+const onvifSnapshotCache = new Map<string, string>();
+
+/** Finds the camera's picture address through the standard ONVIF protocol (works for most brands). */
+export async function onvifSnapshotUrl(base: string, user: string | null, pass: string | null) {
+  const key = `${base}|${user ?? ""}`;
+  const cached = onvifSnapshotCache.get(key);
+  if (cached) return cached;
+  const media = `${base}/onvif/media_service`;
+  const profiles = await onvifCall(media, user ?? "", pass ?? "", '<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>');
+  const token = /<[^>]*Profiles[^>]*\stoken="([^"]+)"/.exec(profiles)?.[1];
+  if (!token) throw new Error("Camera did not report any video profile");
+  const reply = await onvifCall(media, user ?? "", pass ?? "", `<GetSnapshotUri xmlns="http://www.onvif.org/ver10/media/wsdl"><ProfileToken>${token}</ProfileToken></GetSnapshotUri>`);
+  const found = /<[^>]*Uri>([^<]+)<\/[^>]*Uri>/.exec(reply)?.[1]?.replace(/&amp;/g, "&");
+  if (!found) throw new Error("Camera does not offer ONVIF snapshots");
+  // Cameras often report their private address; keep the public one we reached them on.
+  const reported = new URL(found);
+  const reachable = new URL(base);
+  reported.protocol = reachable.protocol;
+  reported.host = reachable.host;
+  onvifSnapshotCache.set(key, reported.toString());
+  return reported.toString();
+}

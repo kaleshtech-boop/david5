@@ -1,4 +1,4 @@
-import { deviceBaseUrl, mjpegPath, snapshotPath } from "./device.server";
+import { deviceBaseUrl, mjpegPath, onvifSecurityHeader, snapshotPath } from "./device.server";
 import { takeJpegFrames } from "./mjpeg";
 import { hasDeviceSource } from "./data";
 
@@ -27,4 +27,10 @@ test("video stream splits into whole pictures and keeps the partial one", () => 
   expect(result.frames.length).toBe(1);
   expect(Array.from(result.frames[0] ?? [])).toEqual(frame);
   expect(Array.from(result.rest)).toEqual([0xff, 0xd8, 7]);
+});
+test("ONVIF login uses the standard password digest", async () => {
+  // Reference values from the ONVIF/WS-Security specification example.
+  const nonce = Uint8Array.from(atob("LKqI6G/AikKCQrN0zqZFlg=="), (c) => c.charCodeAt(0));
+  const header = await onvifSecurityHeader("admin", "userpassword", nonce, "2010-09-16T07:50:45Z");
+  expect(header).toContain(">tuOSpGlFlIXsozq4HFNeeGeFLEI=</Password>");
 });

@@ -35,4 +35,5 @@ use the editor.
 - Keep external camera processing disconnected until a real bridge is configured; never represent sample images or simulated tests as real camera connectivity.
 - Define industrial visual roles in `src/styles.css` and use semantic tokens throughout feature components.
 - Live tiles try the authenticated MJPEG relay `/api/camera-live/$id` first and fall back to snapshot polling; the server cannot transcode RTSP/H.264, so smooth video needs the device sub stream set to MJPEG.
+- IP camera snapshots fall back to ONVIF GetSnapshotUri when the brand path 404s, because many generic IPCs speak only ONVIF.
 - Adapt real bridge integrations through the typed `FactoryService` boundary and detection event contract rather than mixing processing logic into dashboard views.
