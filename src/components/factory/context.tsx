@@ -40,6 +40,10 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
         snapshotUrl: row.snapshot_url ?? "",
         aiEnabled: row.ai_enabled,
         status: row.status as Camera["status"],
+        brand: row.brand as Camera["brand"],
+        ipAddress: row.ip_address ?? "",
+        username: row.username ?? "",
+        channel: row.channel,
       }));
       const nvrs: Nvr[] = result.nvrs.map((row) => ({
         id: row.id,
@@ -47,6 +51,7 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
         kind: row.kind as Nvr["kind"],
         baseUrl: row.base_url,
         username: row.username ?? "",
+        channels: row.channels,
         status: row.status as Nvr["status"],
         lastError: row.last_error ?? "",
         lastCheckedAt: row.last_checked_at,

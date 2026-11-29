@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { useFactory } from "./context";
 import { PageTitle, Metrics, Pill, Playback, SectionTitle, EmptyState } from "./common";
 import { CameraStream } from "./camera-stream";
-import { localDate, localTime, type Camera, type CameraStatus } from "@/lib/factory/data";
+import { hasDeviceSource, localDate, localTime, type Camera, type CameraStatus } from "@/lib/factory/data";
 import { analyzeCameraImage, deleteCamera, saveCamera, type AiAnalysis } from "@/lib/factory/factory.functions";
 
 export function LiveWall() {
@@ -52,6 +52,11 @@ export function LiveWall() {
         streamUrl: String(form.get("streamUrl")).trim(),
         snapshotUrl: String(form.get("snapshotUrl")).trim(),
         aiEnabled: form.get("aiEnabled") === "on",
+        brand: String(form.get("brand")) as Camera["brand"],
+        ipAddress: String(form.get("ipAddress") ?? "").trim(),
+        username: String(form.get("username") ?? "").trim(),
+        channel: Number(form.get("channel")) > 0 ? Number(form.get("channel")) : null,
+        ...(String(form.get("password") ?? "") ? { password: String(form.get("password")) } : {}),
       } });
       await refresh();
       setEditor(false);
@@ -154,6 +159,10 @@ export function LiveWall() {
         <div className="grid grid-cols-2 gap-4"><label><span className="field-label">Camera ID</span><input className="field font-mono" name="code" required defaultValue={editing?.code ?? `CAM-${String(cameras.length + 1).padStart(2, "0")}`} readOnly={Boolean(editing)} /></label><label><span className="field-label">Camera name</span><input className="field" name="name" required defaultValue={editing?.name ?? ""} placeholder="e.g. Packing Area" /></label></div>
         <label className="block"><span className="field-label">Zone</span><input className="field" name="zone" required defaultValue={editing?.zone ?? ""} placeholder="e.g. Production Zone" /></label>
         <label className="block"><span className="field-label">NVR / recorder</span><select className="field" name="nvrId" defaultValue={editing?.nvrId ?? "none"}><option value="none">No NVR assigned</option>{nvrs.map((nvr) => <option value={nvr.id} key={nvr.id}>{nvr.name} · {nvr.kind}</option>)}</select></label>
+        <div className="grid grid-cols-2 gap-4"><label><span className="field-label">Camera brand</span><select className="field" name="brand" defaultValue={editing?.brand ?? "hikvision"}><option value="hikvision">Hikvision</option><option value="hifocus">HiFocus</option><option value="cpplus">CP Plus</option><option value="generic">Other</option></select></label><label><span className="field-label">NVR channel no.</span><input className="field" type="number" min={1} max={256} name="channel" defaultValue={editing?.channel ?? ""} placeholder="e.g. 1" /></label></div>
+        <label className="block"><span className="field-label">IP camera address (IP or IP:port)</span><input className="field font-mono text-xs" name="ipAddress" defaultValue={editing?.ipAddress ?? ""} placeholder="203.0.113.25:8081" /></label>
+        <div className="grid grid-cols-2 gap-4"><label><span className="field-label">Camera username</span><input className="field" name="username" autoComplete="off" defaultValue={editing?.username ?? ""} placeholder="admin" /></label><label><span className="field-label">Camera password {editing && "(unchanged if blank)"}</span><input className="field" type="password" name="password" autoComplete="new-password" /></label></div>
+        <p className="text-[10px] text-muted-foreground">Use an NVR + channel, or a direct IP camera with its login. Stream/snapshot URLs below are optional.</p>
         <label className="block"><span className="field-label">HTTPS HLS stream URL (.m3u8)</span><input className="field font-mono text-xs" type="url" name="streamUrl" defaultValue={editing?.streamUrl ?? ""} placeholder="https://nvr.example.com/live/camera1.m3u8" /></label>
         <label className="block"><span className="field-label">Snapshot image URL</span><input className="field font-mono text-xs" type="url" name="snapshotUrl" defaultValue={editing?.snapshotUrl ?? ""} placeholder="https://nvr.example.com/camera1.jpg" /></label>
         <label className="flex items-center gap-3 text-xs"><input type="checkbox" name="aiEnabled" className="accent-primary" defaultChecked={editing?.aiEnabled ?? true} />Enable real Lovable AI analysis</label>
@@ -165,8 +174,8 @@ export function LiveWall() {
     <Dialog open={Boolean(aiCamera)} onOpenChange={(open) => { if (!open) setAiCamera(null); }}><DialogContent><DialogTitle>Real AI analysis · {aiCamera?.name}</DialogTitle><DialogDescription>Lovable AI analyzes only the image you provide or the configured camera snapshot.</DialogDescription>
       <label className="flex items-center justify-center flex-col gap-2 border border-dashed border-border rounded-md h-28 cursor-pointer overflow-hidden">{aiImage ? <img src={aiImage} className="h-full object-contain" alt="AI analysis upload" /> : <><Upload size={22} className="text-primary" /><span className="text-xs text-muted-foreground">Optional: upload a current camera image</span></>}<input aria-label="AI camera image" type="file" accept="image/*" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 8000000) { toast.error("Image must be smaller than 8 MB"); return; } const reader = new FileReader(); reader.onload = () => { if (typeof reader.result === "string") setAiImage(reader.result); }; reader.readAsDataURL(file); }} /></label>
       {analysis && <div className="bg-surface border border-border rounded p-4 text-xs space-y-2"><p>{analysis.summary}</p><p className="text-primary">{analysis.people_count} people · {analysis.vehicles.length} vehicles · {analysis.materials.length} material groups</p>{analysis.alerts.map((alert) => <p className="text-warning" key={alert}>{alert}</p>)}</div>}
-      <Button onClick={runAnalysis} disabled={analyzing || (!aiImage && !aiCamera?.snapshotUrl)}><Sparkles />{analyzing ? "Analyzing real image…" : "Analyze with Lovable AI"}</Button>
-      {!aiImage && !aiCamera?.snapshotUrl && <p className="text-[10px] text-warning">Upload an image or configure a snapshot URL first.</p>}
+      <Button onClick={runAnalysis} disabled={analyzing || (!aiImage && !aiCamera?.snapshotUrl && !(aiCamera && hasDeviceSource(aiCamera)))}><Sparkles />{analyzing ? "Analyzing real image…" : "Analyze with Lovable AI"}</Button>
+      {!aiImage && !aiCamera?.snapshotUrl && !(aiCamera && hasDeviceSource(aiCamera)) && <p className="text-[10px] text-warning">Upload an image or configure a snapshot URL first.</p>}
     </DialogContent></Dialog>
   </>;
 }

@@ -33,17 +33,20 @@ export function Settings() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
-      await saveNvr({ data: {
+      const port = String(form.get("port") ?? "").trim();
+      const host = String(form.get("host")).trim().replace(/^https?:\/\//, "").replace(/\/$/, "");
+      const result = await saveNvr({ data: {
         ...(editing ? { id: editing.id } : {}),
         name: String(form.get("name")),
         kind: String(form.get("kind")) as Nvr["kind"],
-        baseUrl: String(form.get("baseUrl")),
+        baseUrl: `http://${host}${port && port !== "80" ? `:${port}` : ""}`,
+        channels: Math.max(1, Number(form.get("channels")) || 8),
         username: String(form.get("username")),
         ...(String(form.get("password")) ? { password: String(form.get("password")) } : {}),
       } });
       await refresh();
       setEditor(false);
-      toast.success("NVR connection saved securely");
+      toast.success(result.added ? `NVR saved · ${result.added} cameras added to the Live Wall` : "NVR saved · all channels already on the Live Wall");
     } catch (caught) { toast.error(caught instanceof Error ? caught.message : "NVR could not be saved"); }
   }
   async function testConnection(id: string) {
@@ -112,9 +115,9 @@ export function Settings() {
       <form className="space-y-4" onSubmit={submitNvr}>
         <label className="block"><span className="field-label">Connection name</span><input className="field" name="name" required defaultValue={editing?.name ?? ""} placeholder="Main factory NVR" /></label>
         <label className="block"><span className="field-label">Brand / software</span><select className="field" name="kind" defaultValue={editing?.kind ?? "hikvision"}>{Object.entries(brandNames).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-        <label className="block"><span className="field-label">NVR web base URL</span><input className="field font-mono text-xs" type="url" name="baseUrl" required defaultValue={editing?.baseUrl ?? ""} placeholder="https://nvr.your-domain.com" /></label>
-        <div className="grid grid-cols-2 gap-4"><label><span className="field-label">Username</span><input className="field" name="username" autoComplete="off" defaultValue={editing?.username ?? ""} /></label><label><span className="field-label">Password {editing && "(unchanged if blank)"}</span><input className="field" name="password" type="password" autoComplete="new-password" /></label></div>
-        <p className="text-[10px] text-muted-foreground leading-5">The server tests the brand's actual device endpoint. Hikvision/HiFocus use ISAPI; CP Plus uses its CGI system endpoint. Some devices require Digest authentication or a local bridge. The server must be able to reach this address.</p>
+        <div className="grid grid-cols-[minmax(0,1fr)_90px_90px] gap-3"><label><span className="field-label">NVR IP / DDNS</span><input className="field font-mono text-xs" name="host" required defaultValue={editing ? editing.baseUrl.replace(/^https?:\/\//, "").replace(/:\d+$/, "") : ""} placeholder="203.0.113.25" /></label><label><span className="field-label">HTTP port</span><input className="field font-mono text-xs" name="port" inputMode="numeric" defaultValue={editing ? (/:(\d+)$/.exec(editing.baseUrl)?.[1] ?? "80") : "80"} /></label><label><span className="field-label">Channels</span><input className="field" type="number" min={1} max={256} name="channels" defaultValue={editing?.channels ?? 8} /></label></div>
+        <div className="grid grid-cols-2 gap-4"><label><span className="field-label">Username</span><input className="field" name="username" autoComplete="off" defaultValue={editing?.username ?? "admin"} /></label><label><span className="field-label">Password {editing && "(unchanged if blank)"}</span><input className="field" name="password" type="password" autoComplete="new-password" /></label></div>
+        <p className="text-[10px] text-muted-foreground leading-5">After saving, every channel is added to the Live Wall automatically (channel count is read from the NVR when possible). The address must be reachable from the internet: use your public IP or DDNS and forward the NVR HTTP port on your router. The server tests the brand's actual device endpoint. Hikvision/HiFocus use ISAPI; CP Plus uses its CGI system endpoint. Some devices require Digest authentication or a local bridge. The server must be able to reach this address.</p>
         <Button type="submit" className="w-full"><Save />Save NVR connection</Button>
       </form>
     </DialogContent></Dialog>

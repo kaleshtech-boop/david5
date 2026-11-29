@@ -15,6 +15,13 @@
       "when": 1795836367378,
       "tag": "0001_add_indian_nvr_brand_presets",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795933031042,
+      "tag": "0002_add_camera_credentials_and_nvr_channels",
+      "breakpoints": true
     }
   ]
 }

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { deviceBaseUrl, deviceFetch, discoverChannelCount, imageAsDataUrl, snapshotPath } from "./device.server";
 
 type Client = SupabaseClient<Database>;
 async function requireAdmin(supabase: Client, userId: string) {
@@ -19,6 +20,11 @@ const cameraInput = z.object({
   streamUrl: z.string().trim().max(2000),
   snapshotUrl: z.string().trim().max(2000),
   aiEnabled: z.boolean(),
+  brand: z.enum(["hikvision", "hifocus", "cpplus", "frigate", "go2rtc", "generic"]).default("hikvision"),
+  ipAddress: z.string().trim().max(300).default(""),
+  username: z.string().trim().max(150).default(""),
+  password: z.string().max(500).optional(),
+  channel: z.number().int().min(1).max(256).nullable().default(null),
 });
 const nvrInput = z.object({
   id: z.string().uuid().optional(),
@@ -27,17 +33,49 @@ const nvrInput = z.object({
   baseUrl: z.string().url().max(2000),
   username: z.string().trim().max(150),
   password: z.string().max(500).optional(),
+  channels: z.number().int().min(1).max(256).default(8),
 });
+
+async function loadCameraSnapshot(supabase: Client, cameraId: string) {
+  const { data: camera, error } = await supabase.from("cameras").select("*").eq("id", cameraId).single();
+  if (error || !camera) throw new Error("Camera not found");
+  if (camera.nvr_id && camera.channel) {
+    const { data: nvr } = await supabase.from("nvrs").select("*").eq("id", camera.nvr_id).single();
+    const path = nvr ? snapshotPath(nvr.kind, camera.channel) : null;
+    if (nvr && path) return imageAsDataUrl(await deviceFetch(`${deviceBaseUrl(nvr.base_url)}${path}`, nvr.username, nvr.password, 10000));
+  }
+  if (camera.ip_address) {
+    const path = snapshotPath(camera.brand, 1);
+    if (path) return imageAsDataUrl(await deviceFetch(`${deviceBaseUrl(camera.ip_address)}${path}`, camera.username, camera.password, 10000));
+  }
+  if (camera.snapshot_url) return imageAsDataUrl(await fetch(camera.snapshot_url, { signal: AbortSignal.timeout(10000) }));
+  throw new Error("Add the camera IP and login, an NVR channel, or a snapshot URL");
+}
+
+export const getCameraSnapshot = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    await requireAdmin(context.supabase, context.userId);
+    try {
+      return { image: await loadCameraSnapshot(context.supabase, data.id), error: "" };
+    } catch (caught) {
+      const message = caught instanceof Error && caught.name === "TimeoutError"
+        ? "Camera did not answer. Its address must be reachable from the internet (public IP / DDNS + port forwarding)."
+        : caught instanceof Error ? caught.message : "Camera unreachable";
+      return { image: "", error: message };
+    }
+  });
 
 export const getFactoryData = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     await requireAdmin(context.supabase, context.userId);
     const [cameras, nvrs, workers, vehicles, materials, events] = await Promise.all([
-      context.supabase.from("cameras").select("*").order("created_at"),
+      context.supabase.from("cameras").select("id,code,name,zone,nvr_id,stream_url,snapshot_url,ai_enabled,status,brand,ip_address,username,channel,created_at").order("created_at"),
       context.supabase
         .from("nvrs")
-        .select("id,name,kind,base_url,username,status,last_error,last_checked_at")
+        .select("id,name,kind,base_url,username,channels,status,last_error,last_checked_at")
         .order("created_at"),
       context.supabase.from("workers").select("*").order("created_at"),
       context.supabase.from("vehicles").select("*").order("created_at"),
@@ -71,7 +109,12 @@ export const saveCamera = createServerFn({ method: "POST" })
       stream_url: data.streamUrl || null,
       snapshot_url: data.snapshotUrl || null,
       ai_enabled: data.aiEnabled,
+      brand: data.brand,
+      ip_address: data.ipAddress || null,
+      username: data.username || null,
+      channel: data.channel,
       updated_at: new Date().toISOString(),
+      ...(data.password ? { password: data.password } : {}),
     };
     const result = data.id
       ? await context.supabase.from("cameras").update(values).eq("id", data.id).select().single()
@@ -98,7 +141,8 @@ export const saveNvr = createServerFn({ method: "POST" })
     const values: Database["public"]["Tables"]["nvrs"]["Insert"] = {
       name: data.name,
       kind: data.kind,
-      base_url: data.baseUrl.replace(/\/$/, ""),
+      base_url: deviceBaseUrl(data.baseUrl),
+      channels: data.channels,
       username: data.username || null,
       status: "Untested",
       last_error: null,
@@ -108,7 +152,27 @@ export const saveNvr = createServerFn({ method: "POST" })
       ? await context.supabase.from("nvrs").update(values).eq("id", data.id).select("id").single()
       : await context.supabase.from("nvrs").insert(values).select("id").single();
     if (result.error) throw new Error(result.error.message);
-    return result.data;
+    const { data: nvr } = await context.supabase.from("nvrs").select("*").eq("id", result.data.id).single();
+    if (!nvr) return { id: result.data.id, added: 0, channels: data.channels };
+    const found = await discoverChannelCount(nvr.kind, nvr.base_url, nvr.username, nvr.password);
+    const channels = found ?? data.channels;
+    const { data: existing } = await context.supabase.from("cameras").select("channel").eq("nvr_id", nvr.id);
+    const have = new Set((existing ?? []).map((row) => row.channel));
+    const prefix = nvr.id.slice(0, 4).toUpperCase();
+    const rows = Array.from({ length: channels }, (_, index) => index + 1).filter((ch) => !have.has(ch)).map((ch) => ({
+      code: `${prefix}-CH${String(ch).padStart(2, "0")}`,
+      name: `${nvr.name} · Channel ${ch}`,
+      zone: nvr.name,
+      nvr_id: nvr.id,
+      channel: ch,
+      brand: nvr.kind,
+      ai_enabled: true,
+    }));
+    if (rows.length) {
+      const inserted = await context.supabase.from("cameras").insert(rows);
+      if (inserted.error) throw new Error(inserted.error.message);
+    }
+    return { id: nvr.id, added: rows.length, channels };
   });
 
 export const testNvrConnection = createServerFn({ method: "POST" })
@@ -130,23 +194,17 @@ export const testNvrConnection = createServerFn({ method: "POST" })
     let online = false;
     let message = "Connection failed";
     try {
-      const headers = new Headers({ Accept: "application/json, application/xml, text/xml, text/plain" });
-      if (nvr.username) headers.set("Authorization", `Basic ${btoa(`${nvr.username}:${nvr.password ?? ""}`)}`);
-      const response = await fetch(`${nvr.base_url}${path}`, {
-        headers,
-        signal: AbortSignal.timeout(8000),
-        redirect: "manual",
-      });
+      const response = await deviceFetch(`${deviceBaseUrl(nvr.base_url)}${path}`, nvr.username, nvr.password);
       online = response.ok;
       message = response.ok
         ? `Connected successfully (HTTP ${response.status})`
         : response.status === 401
-          ? "Authentication failed. This NVR may require Digest authentication or a local bridge."
+          ? "Login failed. Check the NVR username and password."
           : `NVR returned HTTP ${response.status}`;
     } catch (caught) {
       message = caught instanceof Error && caught.name === "TimeoutError"
         ? "Connection timed out. Check the address, VPN, firewall, and remote access."
-        : "NVR is unreachable from the server. A reachable address or local bridge is required.";
+        : "NVR is unreachable. Use a public IP or DDNS address with the HTTP port forwarded on your router.";
     }
     await context.supabase.from("nvrs").update({
       status: online ? "Online" : "Offline",
@@ -327,18 +385,7 @@ export const analyzeCameraImage = createServerFn({ method: "POST" })
     if (error || !camera) throw new Error("Camera not found");
     let image = data.image;
     if (!image) {
-      if (!camera.snapshot_url) throw new Error("Add a snapshot URL or upload an image for AI analysis");
-      const response = await fetch(camera.snapshot_url, { signal: AbortSignal.timeout(10000) });
-      if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) {
-        throw new Error("The camera snapshot could not be read as an image");
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.length > 8000000) throw new Error("Snapshot is larger than 8 MB");
-      let binary = "";
-      for (let index = 0; index < bytes.length; index += 8192) {
-        binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
-      }
-      image = `data:${response.headers.get("content-type")};base64,${btoa(binary)}`;
+      image = await loadCameraSnapshot(context.supabase, camera.id);
     }
     try {
       const response = await generateResponse({

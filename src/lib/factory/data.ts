@@ -9,6 +9,10 @@ export type Camera = {
   snapshotUrl: string;
   aiEnabled: boolean;
   status: CameraStatus;
+  brand: Nvr["kind"];
+  ipAddress: string;
+  username: string;
+  channel: number | null;
 };
 export type Nvr = {
   id: string;
@@ -16,6 +20,7 @@ export type Nvr = {
   kind: "hikvision" | "hifocus" | "cpplus" | "frigate" | "go2rtc" | "generic";
   baseUrl: string;
   username: string;
+  channels: number;
   status: "Online" | "Offline" | "Untested";
   lastError: string;
   lastCheckedAt: string | null;
@@ -149,4 +154,9 @@ export function pageHead(title: string, description: string) {
       { name: "twitter:card", content: "summary_large_image" },
     ],
   };
+}
+
+/** A camera whose picture the server fetches with the saved login (NVR channel or direct IP camera). */
+export function hasDeviceSource(camera: Pick<Camera, "nvrId" | "channel" | "ipAddress">) {
+  return Boolean((camera.nvrId && camera.channel) || camera.ipAddress);
 }

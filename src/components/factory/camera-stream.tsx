@@ -1,6 +1,50 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera as CameraIcon, CircleAlert } from "lucide-react";
-import type { Camera, CameraStatus } from "@/lib/factory/data";
+import { hasDeviceSource, type Camera, type CameraStatus } from "@/lib/factory/data";
+import { getCameraSnapshot } from "@/lib/factory/factory.functions";
+
+/** Live picture pulled through the server with the saved camera/NVR login, refreshed continuously. */
+function DeviceLive({ camera, onStatus }: { camera: Camera; onStatus?: (status: CameraStatus) => void }) {
+  const [image, setImage] = useState("");
+  const [error, setError] = useState("");
+  const onStatusRef = useRef(onStatus);
+  useEffect(() => { onStatusRef.current = onStatus; }, [onStatus]);
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      try {
+        const result = await getCameraSnapshot({ data: { id: camera.id } });
+        if (stopped) return;
+        if (result.image) {
+          setImage(result.image);
+          setError("");
+          onStatusRef.current?.(camera.aiEnabled ? "AI Active" : "Online");
+        } else {
+          setError(result.error);
+          onStatusRef.current?.("Offline");
+        }
+      } catch {
+        if (!stopped) { setError("Live picture request failed"); onStatusRef.current?.("Offline"); }
+      }
+      if (!stopped) timer = setTimeout(tick, document.hidden ? 5000 : 1000);
+    };
+    void tick();
+    return () => { stopped = true; if (timer) clearTimeout(timer); };
+  }, [camera.id, camera.aiEnabled]);
+  return (
+    <div className="size-full relative bg-surface">
+      {image && <img className="size-full object-cover" src={image} alt={`${camera.name} live view`} />}
+      {!image && !error && <div className="absolute inset-0 grid place-items-center text-xs text-muted-foreground">Connecting to camera…</div>}
+      {error && !image && (
+        <div className="absolute inset-0 bg-surface/95 flex flex-col items-center justify-center gap-2 p-5 text-center">
+          <CircleAlert className="text-warning" size={24} />
+          <p className="text-[11px] text-muted-foreground">{error}</p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function CameraStream({
   camera,
@@ -63,6 +107,7 @@ export function CameraStream({
       destroy?.();
     };
   }, [camera.streamUrl, camera.aiEnabled, controls]);
+  if (!camera.streamUrl && hasDeviceSource(camera)) return <DeviceLive camera={camera} {...(onStatus ? { onStatus } : {})} />;
   if (!camera.streamUrl && !camera.snapshotUrl) {
     return (
       <div className="size-full flex flex-col items-center justify-center gap-2 text-muted-foreground p-5 text-center">

@@ -17,41 +17,56 @@ export type Database = {
       cameras: {
         Row: {
           ai_enabled: boolean
+          brand: string
+          channel: number | null
           code: string
           created_at: string
           id: string
+          ip_address: string | null
           name: string
           nvr_id: string | null
+          password: string | null
           snapshot_url: string | null
           status: string
           stream_url: string | null
           updated_at: string
+          username: string | null
           zone: string
         }
         Insert: {
           ai_enabled?: boolean
+          brand?: string
+          channel?: number | null
           code: string
           created_at?: string
           id?: string
+          ip_address?: string | null
           name: string
           nvr_id?: string | null
+          password?: string | null
           snapshot_url?: string | null
           status?: string
           stream_url?: string | null
           updated_at?: string
+          username?: string | null
           zone: string
         }
         Update: {
           ai_enabled?: boolean
+          brand?: string
+          channel?: number | null
           code?: string
           created_at?: string
           id?: string
+          ip_address?: string | null
           name?: string
           nvr_id?: string | null
+          password?: string | null
           snapshot_url?: string | null
           status?: string
           stream_url?: string | null
           updated_at?: string
+          username?: string | null
           zone?: string
         }
         Relationships: [
@@ -185,6 +200,7 @@ export type Database = {
       nvrs: {
         Row: {
           base_url: string
+          channels: number
           created_at: string
           id: string
           kind: string
@@ -197,6 +213,7 @@ export type Database = {
         }
         Insert: {
           base_url: string
+          channels?: number
           created_at?: string
           id?: string
           kind?: string
@@ -209,6 +226,7 @@ export type Database = {
         }
         Update: {
           base_url?: string
+          channels?: number
           created_at?: string
           id?: string
           kind?: string
