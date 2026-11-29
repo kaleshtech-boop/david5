@@ -865,3 +865,24 @@ select {
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+/*
+ * The "Made with Lovable" badge is injected at the end of <body> on published
+ * deployments as <aside id="lovable-badge"> with position: fixed, so removing it
+ * from the box tree leaves the page layout untouched — nothing reflows or shifts.
+ */
+#lovable-badge,
+lovable-badge,
+[id^="lovable-badge"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
