@@ -49,9 +49,10 @@ async function loadCameraSnapshot(supabase: Client, cameraId: string) {
     const path = snapshotPath(camera.brand, 1);
     if (path) {
       const response = await deviceFetch(`${base}${path}`, camera.username, camera.password, 10000);
-      if (response.status !== 404 && response.status !== 400) return imageAsDataUrl(response);
+      if (response.ok && (response.headers.get("content-type") ?? "").startsWith("image/")) return imageAsDataUrl(response);
+      await response.body?.cancel();
     }
-    // Brand address missing on this model: fall back to the standard ONVIF picture address.
+    // Brand address missing or refused on this model: fall back to the standard ONVIF picture address.
     return imageAsDataUrl(await deviceFetch(await onvifSnapshotUrl(base, camera.username, camera.password), camera.username, camera.password, 10000));
   }
   if (camera.snapshot_url) return imageAsDataUrl(await fetch(camera.snapshot_url, { signal: AbortSignal.timeout(10000) }));

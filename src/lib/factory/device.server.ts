@@ -30,7 +30,8 @@ function digestHeader(challenge: string, method: string, url: URL, user: string,
 export async function deviceFetch(target: string, user: string | null, pass: string | null, timeoutMs = 8000) {
   const url = new URL(target);
   const first = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
-  if (first.status !== 401 || !user) return first;
+  // Some cameras answer 403 instead of 401 to a request without login; retry with the login either way.
+  if ((first.status !== 401 && first.status !== 403) || !user) return first;
   const challenge = first.headers.get("www-authenticate") ?? "";
   const authorization = /^digest/i.test(challenge)
     ? digestHeader(challenge, "GET", url, user, pass ?? "")
@@ -53,7 +54,8 @@ export async function deviceStream(target: string, user: string | null, pass: st
     }
   };
   const first = await open({});
-  if (first.status !== 401 || !user) return first;
+  // Some cameras answer 403 instead of 401 to a request without login; retry with the login either way.
+  if ((first.status !== 401 && first.status !== 403) || !user) return first;
   await first.body?.cancel();
   const challenge = first.headers.get("www-authenticate") ?? "";
   const authorization = /^digest/i.test(challenge)
