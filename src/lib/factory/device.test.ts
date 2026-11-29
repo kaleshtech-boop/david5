@@ -1,4 +1,5 @@
-import { deviceBaseUrl, snapshotPath } from "./device.server";
+import { deviceBaseUrl, mjpegPath, snapshotPath } from "./device.server";
+import { takeJpegFrames } from "./mjpeg";
 import { hasDeviceSource } from "./data";
 
 test("NVR address accepts bare IP and IP:port", () => {
@@ -13,4 +14,17 @@ test("camera goes live with NVR channel or IP", () => {
   expect(hasDeviceSource({ nvrId: "x", channel: 1, ipAddress: "" })).toBe(true);
   expect(hasDeviceSource({ nvrId: null, channel: null, ipAddress: "1.2.3.4" })).toBe(true);
   expect(hasDeviceSource({ nvrId: "x", channel: null, ipAddress: "" })).toBe(false);
+});
+test("brand live video paths use the channel sub stream", () => {
+  expect(mjpegPath("hikvision", 3)).toBe("/ISAPI/Streaming/channels/302/httpPreview");
+  expect(mjpegPath("cpplus", 2)).toBe("/cgi-bin/mjpg/video.cgi?channel=2&subtype=1");
+  expect(mjpegPath("generic", 1)).toBeNull();
+});
+test("video stream splits into whole pictures and keeps the partial one", () => {
+  const header = [45, 45, 98, 13, 10];
+  const frame = [0xff, 0xd8, 1, 2, 0xff, 0xd9];
+  const result = takeJpegFrames(new Uint8Array([...header, ...frame, ...header, 0xff, 0xd8, 7]));
+  expect(result.frames.length).toBe(1);
+  expect(Array.from(result.frames[0] ?? [])).toEqual(frame);
+  expect(Array.from(result.rest)).toEqual([0xff, 0xd8, 7]);
 });

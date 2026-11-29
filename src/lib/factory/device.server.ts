@@ -38,6 +38,37 @@ export async function deviceFetch(target: string, user: string | null, pass: str
   return fetch(url, { headers: { Authorization: authorization }, signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
 }
 
+/** Like deviceFetch, but the timeout only covers connecting, so a never-ending video body keeps flowing. */
+export async function deviceStream(target: string, user: string | null, pass: string | null, abort: AbortSignal, connectMs = 10000) {
+  const url = new URL(target);
+  const open = async (headers: Record<string, string>) => {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    abort.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(stop, connectMs);
+    try {
+      return await fetch(url, { headers, signal: controller.signal, redirect: "manual" });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const first = await open({});
+  if (first.status !== 401 || !user) return first;
+  await first.body?.cancel();
+  const challenge = first.headers.get("www-authenticate") ?? "";
+  const authorization = /^digest/i.test(challenge)
+    ? digestHeader(challenge, "GET", url, user, pass ?? "")
+    : `Basic ${btoa(`${user}:${pass ?? ""}`)}`;
+  return open({ Authorization: authorization });
+}
+
+/** Continuous MJPEG video path per brand (the device's sub stream must be set to MJPEG). */
+export function mjpegPath(brand: string, channel: number) {
+  if (brand === "hikvision" || brand === "hifocus") return `/ISAPI/Streaming/channels/${channel}02/httpPreview`;
+  if (brand === "cpplus") return `/cgi-bin/mjpg/video.cgi?channel=${channel}&subtype=1`;
+  return null;
+}
+
 export function snapshotPath(brand: string, channel: number) {
   if (brand === "hikvision" || brand === "hifocus") return `/ISAPI/Streaming/channels/${channel}01/picture`;
   if (brand === "cpplus") return `/cgi-bin/snapshot.cgi?channel=${channel}`;
