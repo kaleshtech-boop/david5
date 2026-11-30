@@ -160,3 +160,15 @@ export function pageHead(title: string, description: string) {
 export function hasDeviceSource(camera: Pick<Camera, "nvrId" | "channel" | "ipAddress">) {
   return Boolean((camera.nvrId && camera.channel) || camera.ipAddress);
 }
+
+/** True only for addresses a browser can play as video (HLS .m3u8, MP4, WebM); a camera's own web page is not one. */
+export function isPlayableStreamUrl(url: string) {
+  const value = url.trim();
+  if (!value || value.includes("#")) return false;
+  try {
+    const { protocol, pathname } = new URL(value);
+    return /^https?:$/.test(protocol) && /\.(m3u8|mp4|webm)$/i.test(pathname);
+  } catch {
+    return false;
+  }
+}

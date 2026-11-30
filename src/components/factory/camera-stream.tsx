@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera as CameraIcon, CircleAlert } from "lucide-react";
-import { hasDeviceSource, type Camera, type CameraStatus } from "@/lib/factory/data";
+import { hasDeviceSource, isPlayableStreamUrl, type Camera, type CameraStatus } from "@/lib/factory/data";
 import { getCameraSnapshot } from "@/lib/factory/factory.functions";
 import { takeJpegFrames } from "@/lib/factory/mjpeg";
 import { supabase } from "@/integrations/supabase/client";
@@ -142,12 +142,14 @@ export function CameraStream({
   const onStatusRef = useRef(onStatus);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
+  // A camera's own web page (e.g. http://ip/#/live) is not video: ignore it and use the saved camera login instead.
+  const streamUrl = isPlayableStreamUrl(camera.streamUrl) ? camera.streamUrl : "";
   useEffect(() => { onStatusRef.current = onStatus; }, [onStatus]);
   useEffect(() => {
     setError("");
     setLoaded(false);
     const video = videoRef.current;
-    if (!video || !camera.streamUrl) return;
+    if (!video || !streamUrl) return;
     let disposed = false;
     let destroy: (() => void) | undefined;
     const markLoaded = () => {
@@ -162,7 +164,7 @@ export function CameraStream({
     };
     video.addEventListener("loadeddata", markLoaded);
     video.addEventListener("error", markError);
-    if (camera.streamUrl.includes(".m3u8") && !video.canPlayType("application/vnd.apple.mpegurl")) {
+    if (streamUrl.includes(".m3u8") && !video.canPlayType("application/vnd.apple.mpegurl")) {
       void import("hls.js").then(({ default: Hls }) => {
         if (disposed) return;
         if (!Hls.isSupported()) {
@@ -170,7 +172,7 @@ export function CameraStream({
           return;
         }
         const hls = new Hls({ lowLatencyMode: true, maxBufferLength: 12, backBufferLength: 30 });
-        hls.loadSource(camera.streamUrl);
+        hls.loadSource(streamUrl);
         hls.attachMedia(video);
         hls.on(Hls.Events.ERROR, (_event, details) => {
           if (details.fatal) markError();
@@ -178,7 +180,7 @@ export function CameraStream({
         destroy = () => hls.destroy();
       }).catch(markError);
     } else {
-      video.src = camera.streamUrl;
+      video.src = streamUrl;
       video.load();
     }
     if (!controls) void video.play().catch(() => undefined);
@@ -189,20 +191,20 @@ export function CameraStream({
       video.pause();
       destroy?.();
     };
-  }, [camera.streamUrl, camera.aiEnabled, controls]);
-  if (!camera.streamUrl && hasDeviceSource(camera)) return <DeviceLive camera={camera} {...(onStatus ? { onStatus } : {})} />;
-  if (!camera.streamUrl && !camera.snapshotUrl) {
+  }, [streamUrl, camera.aiEnabled, controls]);
+  if (!streamUrl && hasDeviceSource(camera)) return <DeviceLive camera={camera} {...(onStatus ? { onStatus } : {})} />;
+  if (!streamUrl && !camera.snapshotUrl) {
     return (
       <div className="size-full flex flex-col items-center justify-center gap-2 text-muted-foreground p-5 text-center">
         <CameraIcon size={28} />
         <span className="text-xs">No stream configured</span>
-        <span className="text-[10px]">Add an HLS stream or snapshot URL in camera settings.</span>
+        <span className="text-[10px]">{camera.streamUrl ? "The stream address is a web page, not video. Use an .m3u8 address or the camera IP and login." : "Add an HLS stream or snapshot URL in camera settings."}</span>
       </div>
     );
   }
   return (
     <div className="size-full relative bg-surface">
-      {camera.streamUrl ? (
+      {streamUrl ? (
         <video ref={videoRef} className="size-full object-cover" muted playsInline autoPlay={!controls} controls={controls} />
       ) : (
         <img

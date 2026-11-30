@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { useFactory } from "./context";
 import { PageTitle, Metrics, Pill, Playback, SectionTitle, EmptyState } from "./common";
 import { CameraStream } from "./camera-stream";
-import { hasDeviceSource, localDate, localTime, type Camera, type CameraStatus } from "@/lib/factory/data";
+import { hasDeviceSource, isPlayableStreamUrl, localDate, localTime, type Camera, type CameraStatus } from "@/lib/factory/data";
 import { analyzeCameraImage, deleteCamera, saveCamera, type AiAnalysis } from "@/lib/factory/factory.functions";
 
 export function LiveWall() {
@@ -42,6 +42,12 @@ export function LiveWall() {
     event.preventDefault();
     setSaving(true);
     const form = new FormData(event.currentTarget);
+    const streamUrl = String(form.get("streamUrl")).trim();
+    if (streamUrl && !isPlayableStreamUrl(streamUrl)) {
+      setSaving(false);
+      toast.error("The stream address must be a video link ending in .m3u8. Leave it empty to view the camera with its IP and login.");
+      return;
+    }
     try {
       await saveCamera({ data: {
         ...(editing ? { id: editing.id } : {}),
@@ -49,7 +55,7 @@ export function LiveWall() {
         name: String(form.get("name")).trim(),
         zone: String(form.get("zone")).trim(),
         nvrId: String(form.get("nvrId")) === "none" ? null : String(form.get("nvrId")),
-        streamUrl: String(form.get("streamUrl")).trim(),
+        streamUrl,
         snapshotUrl: String(form.get("snapshotUrl")).trim(),
         aiEnabled: form.get("aiEnabled") === "on",
         brand: String(form.get("brand")) as Camera["brand"],
@@ -163,7 +169,7 @@ export function LiveWall() {
         <label className="block"><span className="field-label">IP camera address (IP or IP:port)</span><input className="field font-mono text-xs" name="ipAddress" defaultValue={editing?.ipAddress ?? ""} placeholder="203.0.113.25:8081" /></label>
         <div className="grid grid-cols-2 gap-4"><label><span className="field-label">Camera username</span><input className="field" name="username" autoComplete="off" defaultValue={editing?.username ?? ""} placeholder="admin" /></label><label><span className="field-label">Camera password {editing && "(unchanged if blank)"}</span><input className="field" type="password" name="password" autoComplete="new-password" /></label></div>
         <p className="text-[10px] text-muted-foreground">Use an NVR + channel, or a direct IP camera with its login. Stream/snapshot URLs below are optional.</p>
-        <label className="block"><span className="field-label">HTTPS HLS stream URL (.m3u8)</span><input className="field font-mono text-xs" type="url" name="streamUrl" defaultValue={editing?.streamUrl ?? ""} placeholder="https://nvr.example.com/live/camera1.m3u8" /></label>
+        <label className="block"><span className="field-label">HTTPS HLS stream URL (.m3u8)</span><input className="field font-mono text-xs" type="url" name="streamUrl" defaultValue={editing?.streamUrl ?? ""} placeholder="Leave empty for IP cameras and NVRs" /></label>
         <label className="block"><span className="field-label">Snapshot image URL</span><input className="field font-mono text-xs" type="url" name="snapshotUrl" defaultValue={editing?.snapshotUrl ?? ""} placeholder="https://nvr.example.com/camera1.jpg" /></label>
         <label className="flex items-center gap-3 text-xs"><input type="checkbox" name="aiEnabled" className="accent-primary" defaultChecked={editing?.aiEnabled ?? true} />Enable real Lovable AI analysis</label>
         <p className="text-[10px] text-muted-foreground leading-5">RTSP cannot play directly in a browser. Use Frigate, go2rtc, MediaMTX, or your NVR bridge to provide HTTPS HLS and snapshot URLs. Local addresses also need secure remote access.</p>

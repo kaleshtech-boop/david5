@@ -34,3 +34,12 @@ test("ONVIF login uses the standard password digest", async () => {
   const header = await onvifSecurityHeader("admin", "userpassword", nonce, "2010-09-16T07:50:45Z");
   expect(header).toContain(">tuOSpGlFlIXsozq4HFNeeGeFLEI=</Password>");
 });
+
+test("only real video addresses are played as a stream", async () => {
+  const { isPlayableStreamUrl } = await import("./data");
+  expect(isPlayableStreamUrl("https://nvr.example.com/live/camera1.m3u8")).toBe(true);
+  expect(isPlayableStreamUrl("http://103.104.48.121/live")).toBe(false);
+  expect(isPlayableStreamUrl("https://103.104.48.121/#/live")).toBe(false);
+  expect(isPlayableStreamUrl("rtsp://103.104.48.121:554/stream1")).toBe(false);
+  expect(isPlayableStreamUrl("")).toBe(false);
+});
