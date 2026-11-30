@@ -1,3 +1,4 @@
+import { isPlayableStreamUrl } from "./data";
 import { createServerFn } from "@tanstack/react-start";
 import { generateResponse, GatewayError } from "@lovable.dev/ai-gateway";
 import { z } from "zod";
@@ -17,7 +18,7 @@ const cameraInput = z.object({
   name: z.string().trim().min(1).max(100),
   zone: z.string().trim().min(1).max(100),
   nvrId: z.string().uuid().nullable(),
-  streamUrl: z.string().trim().max(2000),
+  streamUrl: z.string().trim().max(2000).refine((value) => !value || isPlayableStreamUrl(value), "The stream address must be a video link ending in .m3u8. Leave it empty to view the camera with its IP and login."),
   snapshotUrl: z.string().trim().max(2000),
   aiEnabled: z.boolean(),
   brand: z.enum(["hikvision", "hifocus", "cpplus", "frigate", "go2rtc", "generic"]).default("hikvision"),
