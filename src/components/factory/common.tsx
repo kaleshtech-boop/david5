@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/compone
 import { toast } from "sonner";
 import type { Camera } from "@/lib/factory/data";
 import { CameraStream } from "./camera-stream";
+import { supabase } from "@/integrations/supabase/client";
 
 export function PageTitle({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
   return (
@@ -39,7 +40,12 @@ export function EmptyState({ text }: { text: string }) {
 export async function downloadSnapshot(camera: Camera) {
   if (!camera.snapshotUrl) { toast.error("No snapshot URL is configured for this camera"); return; }
   try {
-    const response = await fetch(camera.snapshotUrl);
+    const headers = new Headers();
+    if (camera.snapshotUrl.startsWith("/api/camera-bridge/")) {
+      const { data } = await supabase.auth.getSession();
+      if (data.session?.access_token) headers.set("Authorization", `Bearer ${data.session.access_token}`);
+    }
+    const response = await fetch(camera.snapshotUrl, { headers });
     if (!response.ok) throw new Error("Snapshot unavailable");
     const url = URL.createObjectURL(await response.blob());
     const a = document.createElement("a");

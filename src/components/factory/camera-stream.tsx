@@ -159,19 +159,34 @@ export function CameraStream({
     };
     const markError = () => {
       if (disposed) return;
-      setError("The stream could not be loaded. Check HTTPS, CORS, and the NVR bridge.");
+      setError(streamUrl.startsWith("/api/camera-bridge/")
+        ? "The bridge video could not be loaded. Check go2rtc, the camera login, and camera port 554 from the bridge PC."
+        : "The stream could not be loaded. Check HTTPS, CORS, and the NVR bridge.");
       onStatusRef.current?.("Offline");
     };
     video.addEventListener("loadeddata", markLoaded);
     video.addEventListener("error", markError);
-    if (streamUrl.includes(".m3u8") && !video.canPlayType("application/vnd.apple.mpegurl")) {
-      void import("hls.js").then(({ default: Hls }) => {
+    const internalBridge = streamUrl.startsWith("/api/camera-bridge/");
+    if (streamUrl.includes(".m3u8") && (internalBridge || !video.canPlayType("application/vnd.apple.mpegurl"))) {
+      void import("hls.js").then(async ({ default: Hls }) => {
         if (disposed) return;
         if (!Hls.isSupported()) {
           markError();
           return;
         }
-        const hls = new Hls({ lowLatencyMode: true, maxBufferLength: 12, backBufferLength: 30 });
+        let authorization = "";
+        if (internalBridge) {
+          const { data } = await supabase.auth.getSession();
+          if (disposed) return;
+          authorization = data.session?.access_token ? `Bearer ${data.session.access_token}` : "";
+          if (!authorization) { markError(); return; }
+        }
+        const hls = new Hls({
+          lowLatencyMode: true,
+          maxBufferLength: 12,
+          backBufferLength: 30,
+          ...(authorization ? { xhrSetup: (xhr) => xhr.setRequestHeader("Authorization", authorization) } : {}),
+        });
         hls.loadSource(streamUrl);
         hls.attachMedia(video);
         hls.on(Hls.Events.ERROR, (_event, details) => {

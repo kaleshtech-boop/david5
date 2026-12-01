@@ -9,3 +9,6 @@
 
 ## Connection boundary
 RTSP requires an NVR or Frigate/go2rtc bridge that exposes browser-safe HLS and reachable snapshots. No camera or NVR is claimed connected until its real connection test succeeds.
+- [ ] Add direct camera-video connection settings and capability checks
+- [ ] Add guided go2rtc small-PC bridge setup
+- [ ] Verify the existing NVR connection path alongside both video options

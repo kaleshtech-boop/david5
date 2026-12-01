@@ -38,6 +38,8 @@ test("ONVIF login uses the standard password digest", async () => {
 test("only real video addresses are played as a stream", async () => {
   const { isPlayableStreamUrl } = await import("./data");
   expect(isPlayableStreamUrl("https://nvr.example.com/live/camera1.m3u8")).toBe(true);
+  expect(isPlayableStreamUrl("/api/camera-bridge/123e4567-e89b-42d3-a456-426614174000/123e4567-e89b-42d3-a456-426614174001/stream.m3u8")).toBe(true);
+  expect(isPlayableStreamUrl("/api/camera-bridge/not-a-camera/stream.m3u8")).toBe(false);
   expect(isPlayableStreamUrl("http://103.104.48.121/live")).toBe(false);
   expect(isPlayableStreamUrl("https://103.104.48.121/#/live")).toBe(false);
   expect(isPlayableStreamUrl("rtsp://103.104.48.121:554/stream1")).toBe(false);

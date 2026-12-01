@@ -165,6 +165,7 @@ export function hasDeviceSource(camera: Pick<Camera, "nvrId" | "channel" | "ipAd
 export function isPlayableStreamUrl(url: string) {
   const value = url.trim();
   if (!value || value.includes("#")) return false;
+  if (/^\/api\/camera-bridge\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/stream\.m3u8$/i.test(value)) return true;
   try {
     const { protocol, pathname } = new URL(value);
     return /^https?:$/.test(protocol) && /\.(m3u8|mp4|webm)$/i.test(pathname);

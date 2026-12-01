@@ -18,6 +18,7 @@ import { Route as AuthenticatedPlaybackRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedVehiclesRouteImport } from './routes/_authenticated/vehicles'
 import { Route as ApiCameraLiveIdRouteImport } from './routes/api/camera-live.$id'
+import { Route as ApiCameraBridgeIdSplatRouteImport } from './routes/api/camera-bridge.$id.$'
 
 const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
   id: '/_authenticated',
@@ -63,6 +64,11 @@ const ApiCameraLiveIdRoute = ApiCameraLiveIdRouteImport.update({
   path: '/api/camera-live/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCameraBridgeIdSplatRoute = ApiCameraBridgeIdSplatRouteImport.update({
+  id: '/api/camera-bridge/$id/$',
+  path: '/api/camera-bridge/$id/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
@@ -73,6 +79,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AuthenticatedSettingsRoute
   '/vehicles': typeof AuthenticatedVehiclesRoute
   '/api/camera-live/$id': typeof ApiCameraLiveIdRoute
+  '/api/camera-bridge/$id/$': typeof ApiCameraBridgeIdSplatRoute
 }
 export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
@@ -83,6 +90,7 @@ export interface FileRoutesByTo {
   '/vehicles': typeof AuthenticatedVehiclesRoute
   '/': typeof AuthenticatedIndexRoute
   '/api/camera-live/$id': typeof ApiCameraLiveIdRoute
+  '/api/camera-bridge/$id/$': typeof ApiCameraBridgeIdSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -95,6 +103,7 @@ export interface FileRoutesById {
   '/_authenticated/vehicles': typeof AuthenticatedVehiclesRoute
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/api/camera-live/$id': typeof ApiCameraLiveIdRoute
+  '/api/camera-bridge/$id/$': typeof ApiCameraBridgeIdSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -107,6 +116,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/vehicles'
     | '/api/camera-live/$id'
+    | '/api/camera-bridge/$id/$'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/auth'
@@ -117,6 +127,7 @@ export interface FileRouteTypes {
     | '/vehicles'
     | '/'
     | '/api/camera-live/$id'
+    | '/api/camera-bridge/$id/$'
   id:
     | '__root__'
     | '/_authenticated'
@@ -128,12 +139,14 @@ export interface FileRouteTypes {
     | '/_authenticated/vehicles'
     | '/_authenticated/'
     | '/api/camera-live/$id'
+    | '/api/camera-bridge/$id/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
   ApiCameraLiveIdRoute: typeof ApiCameraLiveIdRoute
+  ApiCameraBridgeIdSplatRoute: typeof ApiCameraBridgeIdSplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -201,6 +214,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCameraLiveIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/camera-bridge/$id/$': {
+      id: '/api/camera-bridge/$id/$'
+      path: '/api/camera-bridge/$id/$'
+      fullPath: '/api/camera-bridge/$id/$'
+      preLoaderRoute: typeof ApiCameraBridgeIdSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -229,6 +249,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
   ApiCameraLiveIdRoute: ApiCameraLiveIdRoute,
+  ApiCameraBridgeIdSplatRoute: ApiCameraBridgeIdSplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

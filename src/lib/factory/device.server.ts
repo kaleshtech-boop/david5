@@ -140,15 +140,41 @@ async function onvifCall(url: string, user: string, pass: string, body: string) 
 
 const onvifSnapshotCache = new Map<string, string>();
 
+async function onvifProfileToken(base: string, user: string | null, pass: string | null) {
+  const media = `${base}/onvif/media_service`;
+  const profiles = await onvifCall(media, user ?? "", pass ?? "", '<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>');
+  const token = /<[^>]*Profiles[^>]*\stoken="([^"]+)"/.exec(profiles)?.[1];
+  if (!token) throw new Error("Camera did not report any video profile");
+  return { media, token };
+}
+
+/** Discovers the camera's RTSP video address through standard ONVIF. */
+export async function onvifStreamUrl(base: string, user: string | null, pass: string | null) {
+  const { media, token } = await onvifProfileToken(base, user, pass);
+  const reply = await onvifCall(media, user ?? "", pass ?? "", `<GetStreamUri xmlns="http://www.onvif.org/ver10/media/wsdl"><StreamSetup><Stream xmlns="http://www.onvif.org/ver10/schema">RTP-Unicast</Stream><Transport xmlns="http://www.onvif.org/ver10/schema"><Protocol>RTSP</Protocol></Transport></StreamSetup><ProfileToken>${token}</ProfileToken></GetStreamUri>`);
+  const found = /<[^>]*Uri>([^<]+)<\/[^>]*Uri>/.exec(reply)?.[1]?.replace(/&amp;/g, "&");
+  if (!found) throw new Error("Camera does not offer ONVIF video");
+  return found;
+}
+
+/** Sends a go2rtc management request without exposing its login to the browser. */
+export async function go2rtcRequest(base: string, user: string | null, pass: string | null, path: string, params: URLSearchParams, method = "GET") {
+  const headers: Record<string, string> = {};
+  if (user) headers["Authorization"] = `Basic ${btoa(`${user}:${pass ?? ""}`)}`;
+  return fetch(`${deviceBaseUrl(base)}${path}?${params}`, {
+    method,
+    headers,
+    signal: AbortSignal.timeout(25000),
+    redirect: "manual",
+  });
+}
+
 /** Finds the camera's picture address through the standard ONVIF protocol (works for most brands). */
 export async function onvifSnapshotUrl(base: string, user: string | null, pass: string | null) {
   const key = `${base}|${user ?? ""}`;
   const cached = onvifSnapshotCache.get(key);
   if (cached) return cached;
-  const media = `${base}/onvif/media_service`;
-  const profiles = await onvifCall(media, user ?? "", pass ?? "", '<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>');
-  const token = /<[^>]*Profiles[^>]*\stoken="([^"]+)"/.exec(profiles)?.[1];
-  if (!token) throw new Error("Camera did not report any video profile");
+  const { media, token } = await onvifProfileToken(base, user, pass);
   const reply = await onvifCall(media, user ?? "", pass ?? "", `<GetSnapshotUri xmlns="http://www.onvif.org/ver10/media/wsdl"><ProfileToken>${token}</ProfileToken></GetSnapshotUri>`);
   const found = /<[^>]*Uri>([^<]+)<\/[^>]*Uri>/.exec(reply)?.[1]?.replace(/&amp;/g, "&");
   if (!found) throw new Error("Camera does not offer ONVIF snapshots");

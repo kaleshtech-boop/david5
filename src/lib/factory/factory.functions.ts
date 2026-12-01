@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { deviceBaseUrl, deviceFetch, discoverChannelCount, imageAsDataUrl, onvifSnapshotUrl, snapshotPath } from "./device.server";
+import { deviceBaseUrl, deviceFetch, discoverChannelCount, go2rtcRequest, imageAsDataUrl, onvifSnapshotUrl, onvifStreamUrl, snapshotPath } from "./device.server";
+import { bridgeCameraUrls, bridgeStreamName, nvrRtspSource, parseBridgeCameraUrl, rtspSourceUrl } from "./bridge";
 
 type Client = SupabaseClient<Database>;
 async function requireAdmin(supabase: Client, userId: string) {
@@ -40,6 +41,12 @@ const nvrInput = z.object({
 async function loadCameraSnapshot(supabase: Client, cameraId: string) {
   const { data: camera, error } = await supabase.from("cameras").select("*").eq("id", cameraId).single();
   if (error || !camera) throw new Error("Camera not found");
+  const bridgeSource = camera.snapshot_url ? parseBridgeCameraUrl(camera.snapshot_url) : null;
+  if (bridgeSource?.cameraId === camera.id) {
+    const { data: bridge } = await supabase.from("nvrs").select("*").eq("id", bridgeSource.bridgeId).eq("kind", "go2rtc").single();
+    if (!bridge) throw new Error("The camera's go2rtc bridge is not configured");
+    return imageAsDataUrl(await go2rtcRequest(bridge.base_url, bridge.username, bridge.password, "/api/frame.jpeg", new URLSearchParams({ src: bridgeStreamName(camera.id) })));
+  }
   if (camera.nvr_id && camera.channel) {
     const { data: nvr } = await supabase.from("nvrs").select("*").eq("id", camera.nvr_id).single();
     const path = nvr ? snapshotPath(nvr.kind, camera.channel) : null;
@@ -131,6 +138,62 @@ export const saveCamera = createServerFn({ method: "POST" })
     return result.data;
   });
 
+export const connectCameraBridge = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ cameraId: z.string().uuid(), bridgeId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    await requireAdmin(context.supabase, context.userId);
+    const [{ data: camera }, { data: bridge }] = await Promise.all([
+      context.supabase.from("cameras").select("*").eq("id", data.cameraId).single(),
+      context.supabase.from("nvrs").select("*").eq("id", data.bridgeId).eq("kind", "go2rtc").single(),
+    ]);
+    if (!camera) throw new Error("Camera not found");
+    if (!bridge) throw new Error("Add a go2rtc bridge first");
+    let source = "";
+    if (camera.nvr_id && camera.channel) {
+      const { data: recorder } = await context.supabase.from("nvrs").select("*").eq("id", camera.nvr_id).single();
+      if (!recorder) throw new Error("The camera's NVR is not configured");
+      source = nvrRtspSource(recorder.kind, deviceBaseUrl(recorder.base_url), camera.channel, recorder.username, recorder.password);
+    } else if (camera.ip_address) {
+      if (!camera.username) throw new Error("Save the camera username and password before connecting video");
+      const base = deviceBaseUrl(camera.ip_address);
+      const reported = await onvifStreamUrl(base, camera.username, camera.password);
+      source = rtspSourceUrl(reported, base, camera.username, camera.password);
+    } else {
+      throw new Error("The camera needs an IP address or NVR channel");
+    }
+    const name = bridgeStreamName(camera.id);
+    const registration = await go2rtcRequest(bridge.base_url, bridge.username, bridge.password, "/api/streams", new URLSearchParams({ src: source, name }), "PUT");
+    if (!registration.ok) {
+      await registration.body?.cancel();
+      throw new Error(registration.status === 401 ? "go2rtc login failed. Check the bridge username and password." : `go2rtc returned HTTP ${registration.status}`);
+    }
+    await registration.body?.cancel();
+    const urls = bridgeCameraUrls(camera.id, bridge.id);
+    const { error: saveError } = await context.supabase.from("cameras").update({
+      stream_url: urls.streamUrl,
+      snapshot_url: urls.snapshotUrl,
+      updated_at: new Date().toISOString(),
+    }).eq("id", camera.id);
+    if (saveError) throw new Error(saveError.message);
+    await context.supabase.from("nvrs").update({ status: "Online", last_error: null, last_checked_at: new Date().toISOString() }).eq("id", bridge.id);
+    let online = false;
+    try {
+      const probe = await go2rtcRequest(bridge.base_url, bridge.username, bridge.password, "/api/streams", new URLSearchParams({ src: name, video: "h264,h265" }));
+      online = probe.ok;
+      await probe.body?.cancel();
+    } catch {
+      online = false;
+    }
+    await context.supabase.from("cameras").update({ status: online ? (camera.ai_enabled ? "AI Active" : "Online") : "Offline" }).eq("id", camera.id);
+    return {
+      online,
+      message: online
+        ? `${camera.name} video is connected through go2rtc`
+        : "Bridge settings saved, but the camera video did not start. Check camera port 554 from the bridge PC and the saved camera login.",
+    };
+  });
+
 export const deleteCamera = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
@@ -162,8 +225,9 @@ export const saveNvr = createServerFn({ method: "POST" })
     if (result.error) throw new Error(result.error.message);
     const { data: nvr } = await context.supabase.from("nvrs").select("*").eq("id", result.data.id).single();
     if (!nvr) return { id: result.data.id, added: 0, channels: data.channels };
-    const found = await discoverChannelCount(nvr.kind, nvr.base_url, nvr.username, nvr.password);
-    const channels = found ?? data.channels;
+    const hardwareRecorder = nvr.kind === "hikvision" || nvr.kind === "hifocus" || nvr.kind === "cpplus";
+    const found = hardwareRecorder ? await discoverChannelCount(nvr.kind, nvr.base_url, nvr.username, nvr.password) : null;
+    const channels = hardwareRecorder ? (found ?? data.channels) : 0;
     const { data: existing } = await context.supabase.from("cameras").select("channel").eq("nvr_id", nvr.id);
     const have = new Set((existing ?? []).map((row) => row.channel));
     const prefix = nvr.id.slice(0, 4).toUpperCase();
