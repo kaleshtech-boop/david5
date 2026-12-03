@@ -140,10 +140,18 @@ async function onvifCall(url: string, user: string, pass: string, body: string) 
 
 const onvifSnapshotCache = new Map<string, string>();
 
-async function onvifProfileToken(base: string, user: string | null, pass: string | null) {
+/** Picks the main video profile of a recorder channel (NVRs list one or more profiles per channel). */
+export function pickOnvifProfile(tokens: string[], channel: number) {
+  const numbered = tokens.filter((token) => new RegExp(`ch0*${channel}(?!\\d)`, "i").test(token));
+  if (numbered.length) return numbered[0];
+  return tokens[channel - 1] ?? (channel === 1 ? tokens[0] : undefined);
+}
+
+async function onvifProfileToken(base: string, user: string | null, pass: string | null, channel = 1) {
   const media = `${base}/onvif/media_service`;
   const profiles = await onvifCall(media, user ?? "", pass ?? "", '<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>');
-  const token = /<[^>]*Profiles[^>]*\stoken="([^"]+)"/.exec(profiles)?.[1];
+  const tokens = [...profiles.matchAll(/<[^>]*Profiles[^>]*\stoken="([^"]+)"/g)].map((match) => match[1]!);
+  const token = pickOnvifProfile(tokens, channel);
   if (!token) throw new Error("Camera did not report any video profile");
   return { media, token };
 }
@@ -170,11 +178,11 @@ export async function go2rtcRequest(base: string, user: string | null, pass: str
 }
 
 /** Finds the camera's picture address through the standard ONVIF protocol (works for most brands). */
-export async function onvifSnapshotUrl(base: string, user: string | null, pass: string | null) {
-  const key = `${base}|${user ?? ""}`;
+export async function onvifSnapshotUrl(base: string, user: string | null, pass: string | null, channel = 1) {
+  const key = `${base}|${user ?? ""}|${channel}`;
   const cached = onvifSnapshotCache.get(key);
   if (cached) return cached;
-  const { media, token } = await onvifProfileToken(base, user, pass);
+  const { media, token } = await onvifProfileToken(base, user, pass, channel);
   const reply = await onvifCall(media, user ?? "", pass ?? "", `<GetSnapshotUri xmlns="http://www.onvif.org/ver10/media/wsdl"><ProfileToken>${token}</ProfileToken></GetSnapshotUri>`);
   const found = /<[^>]*Uri>([^<]+)<\/[^>]*Uri>/.exec(reply)?.[1]?.replace(/&amp;/g, "&");
   if (!found) throw new Error("Camera does not offer ONVIF snapshots");
@@ -185,4 +193,20 @@ export async function onvifSnapshotUrl(base: string, user: string | null, pass: 
   reported.host = reachable.host;
   onvifSnapshotCache.set(key, reported.toString());
   return reported.toString();
+}
+
+/** Recorders often answer ONVIF on a second port (8000 on HiFocus/Hikvision clones), so try the saved address first, then that port. */
+export async function onvifSnapshotAnyPort(base: string, user: string | null, pass: string | null, channel: number) {
+  const alternate = new URL(base);
+  alternate.protocol = "http:";
+  alternate.port = "8000";
+  let lastError: unknown;
+  for (const candidate of [base, alternate.origin]) {
+    try {
+      return await onvifSnapshotUrl(candidate, user, pass, channel);
+    } catch (caught) {
+      lastError = caught;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Recorder does not offer ONVIF pictures");
 }

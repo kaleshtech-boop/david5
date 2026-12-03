@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { deviceBaseUrl, deviceFetch, discoverChannelCount, go2rtcRequest, imageAsDataUrl, onvifSnapshotUrl, onvifStreamUrl, snapshotPath } from "./device.server";
+import { deviceBaseUrl, deviceFetch, discoverChannelCount, go2rtcRequest, imageAsDataUrl, onvifSnapshotUrl, onvifSnapshotAnyPort, onvifStreamUrl, snapshotPath } from "./device.server";
 import { bridgeCameraUrls, bridgeStreamName, nvrRtspSource, parseBridgeCameraUrl, rtspSourceUrl } from "./bridge";
 
 type Client = SupabaseClient<Database>;
@@ -50,7 +50,14 @@ async function loadCameraSnapshot(supabase: Client, cameraId: string) {
   if (camera.nvr_id && camera.channel) {
     const { data: nvr } = await supabase.from("nvrs").select("*").eq("id", camera.nvr_id).single();
     const path = nvr ? snapshotPath(nvr.kind, camera.channel) : null;
-    if (nvr && path) return imageAsDataUrl(await deviceFetch(`${deviceBaseUrl(nvr.base_url)}${path}`, nvr.username, nvr.password, 10000));
+    if (nvr && path) {
+      const base = deviceBaseUrl(nvr.base_url);
+      const response = await deviceFetch(`${base}${path}`, nvr.username, nvr.password, 10000).catch(() => null);
+      if (response?.ok && (response.headers.get("content-type") ?? "").startsWith("image/")) return imageAsDataUrl(response);
+      await response?.body?.cancel();
+      // Many recorders refuse the brand picture address; use the standard ONVIF picture for this channel instead.
+      return imageAsDataUrl(await deviceFetch(await onvifSnapshotAnyPort(base, nvr.username, nvr.password, camera.channel), nvr.username, nvr.password, 10000));
+    }
   }
   if (camera.ip_address) {
     const base = deviceBaseUrl(camera.ip_address);

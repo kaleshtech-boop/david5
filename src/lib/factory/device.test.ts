@@ -45,3 +45,16 @@ test("only real video addresses are played as a stream", async () => {
   expect(isPlayableStreamUrl("rtsp://103.104.48.121:554/stream1")).toBe(false);
   expect(isPlayableStreamUrl("")).toBe(false);
 });
+
+import { pickOnvifProfile } from "./device.server";
+describe("pickOnvifProfile", () => {
+  it("picks the recorder channel's own profile", () => {
+    const tokens = ["protoken_ch0001", "protoken_ch0002", "protoken_ch0010", "protoken_ch0012"];
+    expect(pickOnvifProfile(tokens, 2)).toBe("protoken_ch0002");
+    expect(pickOnvifProfile(tokens, 1)).toBe("protoken_ch0001");
+    expect(pickOnvifProfile(tokens, 12)).toBe("protoken_ch0012");
+  });
+  it("falls back to profile order for unnumbered tokens", () => {
+    expect(pickOnvifProfile(["Profile_1", "Profile_2"], 2)).toBe("Profile_2");
+  });
+});
