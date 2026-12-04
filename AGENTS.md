@@ -38,3 +38,4 @@ use the editor.
 - go2rtc cameras use ONVIF RTSP discovery and the authenticated `/api/camera-bridge/$id/$` HLS/JPEG relay; keep camera and bridge passwords server-side and never expose their RTSP source URLs to the browser.
 - IP camera snapshots fall back to ONVIF GetSnapshotUri when the brand path 404s, because many generic IPCs speak only ONVIF.
 - Adapt real bridge integrations through the typed `FactoryService` boundary and detection event contract rather than mixing processing logic into dashboard views.
+- Saving or testing a Hikvision/HiFocus/CP Plus NVR runs `probeRecorder`, which tries the saved address, HTTPS, HTTP and ONVIF port 8000 and reads the camera count, so users only need IP + login; deleting an NVR also deletes its channel tiles.

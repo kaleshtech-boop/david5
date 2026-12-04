@@ -58,3 +58,13 @@ describe("pickOnvifProfile", () => {
     expect(pickOnvifProfile(["Profile_1", "Profile_2"], 2)).toBe("Profile_2");
   });
 });
+test("recorder channel count comes from ONVIF profile tokens", async () => {
+  const { countOnvifChannels } = await import("./device.server");
+  expect(countOnvifChannels(["protoken_ch0001", "protoken_ch0001_sub", "protoken_ch0002", "protoken_ch0016"])).toBe(3);
+  expect(countOnvifChannels(["Profile_1", "Profile_2"])).toBe(2);
+});
+test("recorder is tried on the saved address, then HTTPS and HTTP", async () => {
+  const { recorderCandidates } = await import("./device.server");
+  expect(recorderCandidates("http://1.2.3.4")).toEqual(["http://1.2.3.4", "https://1.2.3.4"]);
+  expect(recorderCandidates("http://1.2.3.4:8080")).toEqual(["http://1.2.3.4:8080", "https://1.2.3.4", "http://1.2.3.4"]);
+});

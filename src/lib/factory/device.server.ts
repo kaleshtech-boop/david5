@@ -210,3 +210,76 @@ export async function onvifSnapshotAnyPort(base: string, user: string | null, pa
   }
   throw lastError instanceof Error ? lastError : new Error("Recorder does not offer ONVIF pictures");
 }
+
+/** Counts recorder channels from ONVIF profile tokens such as "protoken_ch0003" (one or more profiles per channel). */
+export function countOnvifChannels(tokens: string[]) {
+  const numbers = new Set(tokens.map((token) => /ch0*(\d+)(?!\d)/i.exec(token)?.[1]).filter(Boolean));
+  return numbers.size || tokens.length;
+}
+
+/** Addresses to try for a recorder: the saved one, then the same host on HTTPS and plain HTTP. */
+export function recorderCandidates(base: string) {
+  const saved = new URL(deviceBaseUrl(base));
+  const list = [saved.origin, `https://${saved.hostname}`, `http://${saved.hostname}`];
+  return [...new Set(list)];
+}
+
+/** Reads the camera count through ONVIF on the saved address or port 8000; throws when neither answers. */
+async function onvifChannelCount(savedBase: string, user: string | null, pass: string | null) {
+  const host = new URL(deviceBaseUrl(savedBase));
+  let lastError: unknown = new Error("Recorder does not answer ONVIF");
+  for (const candidate of [...new Set([host.origin, `http://${host.hostname}:8000`])]) {
+    try {
+      const reply = await onvifCall(`${candidate}/onvif/media_service`, user ?? "", pass ?? "", '<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>');
+      const tokens = [...reply.matchAll(/<[^>]*Profiles[^>]*\stoken="([^"]+)"/g)].map((match) => match[1]!);
+      if (tokens.length) return countOnvifChannels(tokens);
+    } catch (caught) {
+      lastError = caught;
+    }
+  }
+  throw lastError;
+}
+
+export type RecorderProbe = { online: boolean; base: string | null; channels: number | null; message: string; loginFailed: boolean };
+
+/**
+ * Finds a working way into a recorder with just its IP and login: the brand web API on HTTP or HTTPS,
+ * or the standard ONVIF service (often on port 8000). Also reads how many cameras it has.
+ */
+export async function probeRecorder(kind: string, savedBase: string, user: string | null, pass: string | null): Promise<RecorderProbe> {
+  const infoPath = kind === "hikvision" || kind === "hifocus"
+    ? "/ISAPI/System/deviceInfo"
+    : kind === "cpplus" ? "/cgi-bin/magicBox.cgi?action=getSystemInfo" : null;
+  let loginFailed = false;
+  let lastStatus = 0;
+  if (infoPath) {
+    for (const candidate of recorderCandidates(savedBase)) {
+      const response = await deviceFetch(`${candidate}${infoPath}`, user, pass, 6000).catch(() => null);
+      if (!response) continue;
+      await response.body?.cancel();
+      if (response.status === 401) loginFailed = true;
+      lastStatus = response.status;
+      if (response.ok) {
+        const channels = (await discoverChannelCount(kind, candidate, user, pass)) ?? (await onvifChannelCount(savedBase, user, pass).catch(() => null));
+        return { online: true, base: candidate, channels, message: `Connected successfully through ${new URL(candidate).protocol === "https:" ? "HTTPS" : "HTTP"}`, loginFailed: false };
+      }
+    }
+  }
+  try {
+    const channels = await onvifChannelCount(savedBase, user, pass);
+    return { online: true, base: null, channels, message: "Connected successfully through the standard camera service (ONVIF)", loginFailed: false };
+  } catch (caught) {
+    if (caught instanceof Error && /login failed/i.test(caught.message)) loginFailed = true;
+  }
+  return {
+    online: false,
+    base: null,
+    channels: null,
+    loginFailed,
+    message: loginFailed
+      ? "Login failed. Check the NVR username and password."
+      : lastStatus
+        ? `NVR answered HTTP ${lastStatus} on every address tried (HTTP, HTTPS and port 8000).`
+        : "NVR is unreachable. Use a public IP or DDNS address and forward the NVR ports (80/443 and 8000) on your router.",
+  };
+}

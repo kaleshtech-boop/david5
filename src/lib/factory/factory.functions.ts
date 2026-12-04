@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { deviceBaseUrl, deviceFetch, discoverChannelCount, go2rtcRequest, imageAsDataUrl, onvifSnapshotUrl, onvifSnapshotAnyPort, onvifStreamUrl, snapshotPath } from "./device.server";
+import { deviceBaseUrl, deviceFetch, go2rtcRequest, probeRecorder, imageAsDataUrl, onvifSnapshotUrl, onvifSnapshotAnyPort, onvifStreamUrl, snapshotPath } from "./device.server";
 import { bridgeCameraUrls, bridgeStreamName, nvrRtspSource, parseBridgeCameraUrl, rtspSourceUrl } from "./bridge";
 
 type Client = SupabaseClient<Database>;
@@ -233,8 +233,18 @@ export const saveNvr = createServerFn({ method: "POST" })
     const { data: nvr } = await context.supabase.from("nvrs").select("*").eq("id", result.data.id).single();
     if (!nvr) return { id: result.data.id, added: 0, channels: data.channels };
     const hardwareRecorder = nvr.kind === "hikvision" || nvr.kind === "hifocus" || nvr.kind === "cpplus";
-    const found = hardwareRecorder ? await discoverChannelCount(nvr.kind, nvr.base_url, nvr.username, nvr.password) : null;
-    const channels = hardwareRecorder ? (found ?? data.channels) : 0;
+    // With only the IP and login, find the address that works (HTTP, HTTPS or ONVIF port 8000) and the real camera count.
+    const probe = hardwareRecorder ? await probeRecorder(nvr.kind, nvr.base_url, nvr.username, nvr.password) : null;
+    if (probe) {
+      await context.supabase.from("nvrs").update({
+        ...(probe.base && probe.base !== nvr.base_url ? { base_url: probe.base } : {}),
+        ...(probe.channels ? { channels: probe.channels } : {}),
+        status: probe.online ? "Online" : "Offline",
+        last_error: probe.online ? null : probe.message,
+        last_checked_at: new Date().toISOString(),
+      }).eq("id", nvr.id);
+    }
+    const channels = hardwareRecorder ? (probe?.channels ?? data.channels) : 0;
     const { data: existing } = await context.supabase.from("cameras").select("channel").eq("nvr_id", nvr.id);
     const have = new Set((existing ?? []).map((row) => row.channel));
     const prefix = nvr.id.slice(0, 4).toUpperCase();
@@ -251,7 +261,7 @@ export const saveNvr = createServerFn({ method: "POST" })
       const inserted = await context.supabase.from("cameras").insert(rows);
       if (inserted.error) throw new Error(inserted.error.message);
     }
-    return { id: nvr.id, added: rows.length, channels };
+    return { id: nvr.id, added: rows.length, channels, online: probe?.online ?? null, message: probe?.message ?? "" };
   });
 
 export const testNvrConnection = createServerFn({ method: "POST" })
@@ -261,6 +271,16 @@ export const testNvrConnection = createServerFn({ method: "POST" })
     await requireAdmin(context.supabase, context.userId);
     const { data: nvr, error } = await context.supabase.from("nvrs").select("*").eq("id", data.id).single();
     if (error || !nvr) throw new Error("NVR not found");
+    if (nvr.kind === "hikvision" || nvr.kind === "hifocus" || nvr.kind === "cpplus") {
+      const probe = await probeRecorder(nvr.kind, nvr.base_url, nvr.username, nvr.password);
+      await context.supabase.from("nvrs").update({
+        ...(probe.base && probe.base !== nvr.base_url ? { base_url: probe.base } : {}),
+        status: probe.online ? "Online" : "Offline",
+        last_error: probe.online ? null : probe.message,
+        last_checked_at: new Date().toISOString(),
+      }).eq("id", nvr.id);
+      return { online: probe.online, message: probe.channels && probe.online ? `${probe.message} · ${probe.channels} cameras` : probe.message };
+    }
     const path = nvr.kind === "frigate"
       ? "/api/version"
       : nvr.kind === "go2rtc"
@@ -298,6 +318,8 @@ export const deleteNvr = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     await requireAdmin(context.supabase, context.userId);
+    // The recorder's channel tiles cannot show anything without it, so remove them too.
+    await context.supabase.from("cameras").delete().eq("nvr_id", data.id);
     const { error } = await context.supabase.from("nvrs").delete().eq("id", data.id);
     if (error) throw new Error(error.message);
     return { ok: true };

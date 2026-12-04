@@ -49,7 +49,8 @@ export function Settings() {
       } });
       await refresh();
       setEditor(false);
-      toast.success(result.added ? `NVR saved · ${result.added} cameras added to the Live Wall` : result.channels === 0 ? "Bridge saved · connect a camera in Live video setup" : "NVR saved · all channels already on the Live Wall");
+      if (result.online === false) toast.warning(`NVR saved, but it did not answer: ${result.message}`);
+      else toast.success(result.added ? `NVR connected · ${result.added} cameras added to the Live Wall` : result.channels === 0 ? "Bridge saved · connect a camera in Live video setup" : "NVR connected · all cameras already on the Live Wall");
     } catch (caught) { toast.error(caught instanceof Error ? caught.message : "NVR could not be saved"); }
   }
   async function testConnection(id: string) {
@@ -89,7 +90,7 @@ export function Settings() {
         <Pill tone={nvr.status === "Online" ? "success" : nvr.status === "Offline" ? "warning" : "info"}>{nvr.status}</Pill>
         <Button variant="outline" size="sm" disabled={testing === nvr.id} onClick={() => testConnection(nvr.id)}><Radio />{testing === nvr.id ? "Testing…" : "Test connection"}</Button>
         <Button variant="ghost" size="icon" title={`Edit ${nvr.name}`} aria-label={`Edit ${nvr.name}`} onClick={() => openEditor(nvr)}><Pencil /></Button>
-        <Button variant="ghost" size="icon" title={`Delete ${nvr.name}`} aria-label={`Delete ${nvr.name}`} onClick={async () => { if (!window.confirm(`Delete ${nvr.name}? Assigned cameras will remain.`)) return; await deleteNvr({ data: { id: nvr.id } }); await refresh(); toast.success("NVR deleted"); }}><Trash2 /></Button>
+        <Button variant="ghost" size="icon" title={`Delete ${nvr.name}`} aria-label={`Delete ${nvr.name}`} onClick={async () => { if (!window.confirm(`Delete ${nvr.name} and its cameras from the Live Wall?`)) return; await deleteNvr({ data: { id: nvr.id } }); await refresh(); toast.success("NVR deleted"); }}><Trash2 /></Button>
         {nvr.lastError && <p className="w-full text-[10px] text-warning">{nvr.lastError}</p>}
       </div>)}{!nvrs.length && <div className="border border-dashed border-border rounded-md p-8 text-center text-xs text-muted-foreground">No NVR connected. Add your recorder to run a real connection test.</div>}</div>
     </section>
